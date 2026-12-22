@@ -276,6 +276,16 @@ test("canonical payload matches the Swift interoperability vector", async () => 
   assert.equal(createHash("sha256").update(payload).digest("hex"), fixture.payloadHash);
 });
 
+test("canonical request targets match the Swift interoperability vectors", async () => {
+  const fixture = JSON.parse(await readFile("tests/fixtures/request-signing.json", "utf8"));
+  const targets = JSON.parse(await readFile("tests/fixtures/request-targets.json", "utf8"));
+  for (const target of targets) {
+    const payload = await requestPayload(new Request(target.url, fixture), fixture.appId, fixture.challenge);
+    assert.equal(payload.toString("utf8").split("\n")[4], target.target, target.name);
+    assert.equal(createHash("sha256").update(payload).digest("hex"), target.payloadHash, target.name);
+  }
+});
+
 test("development keys are usable only while development attestations are allowed for that app", async () => {
   for (const allowDevelopmentEnvironment of [false, true]) {
     const appConfig = Object.fromEntries(Object.entries(apps).map(([id, app]) => [id, { ...app, audiences: ["gateway"], allowDevelopmentEnvironment }]));
