@@ -7,7 +7,7 @@ owns upstream service permissions and the observation/enforcement rollout.
 APNW can bind to the same Worker with its own audience and request format.
 Pass the same `AppAttestIdentity` to the Swift gateway and APNW clients to reuse
 one enrollment and serialize their signed requests. See
-[shared Swift identity](https://github.com/twodayslate/gateway-swift/blob/main/docs/app-attest.md).
+[shared Swift identity](https://github.com/twodayslate/app-services-swift/blob/main/docs/app-attest.md).
 
 Existing clients continue to work by default. Missing or invalid credentials are
 recorded in analytics and allowed in `observe` mode. Enable enforcement per
@@ -118,7 +118,7 @@ is unavailable.
 
 ## Client protocol
 
-Use `GatewayClient` from [SwiftGateway](https://github.com/twodayslate/gateway-swift).
+Use `GatewayClient` from [AppServices](https://github.com/twodayslate/app-services-swift).
 Existing `URLRequest(gateway:url:...)` callers remain valid during observation.
 The client API is unchanged by the shared Worker architecture.
 
@@ -146,7 +146,7 @@ attempting recovery as described in the shared identity documentation.
 
 Challenges are single-use and scoped to app, caller audience, key, and purpose.
 The shared Worker stores enrollments and counters. Re-enrollment preserves the
-counter. Serialize signing and sending per key. SwiftGateway handles this within
+counter. Serialize signing and sending per key. AppServices handles this within
 the process.
 
 The canonical payload is UTF-8, newline separated, without a trailing newline:
