@@ -38,5 +38,5 @@ jobs:
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          preCommands: wrangler d1 migrations apply gateway --env production
+          preCommands: wrangler d1 migrations apply gateway --env production --remote
           command: deploy --env production
