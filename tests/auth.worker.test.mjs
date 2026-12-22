@@ -200,11 +200,15 @@ test("gateway forwards build policy denials and the enrollment policy revision",
     const submit = () => post(mf, "attest", { ...key, challenge, attestation: fixture.attestation });
     const denial = await submit();
     assert.equal(denial.status, 403);
-    assert.equal((await denial.json()).code, "build_not_allowed");
+    const rejected = await denial.json();
+    assert.equal(rejected.code, "build_not_allowed");
+    assert.equal(rejected.buildPolicyId, buildPolicyId);
     const next = await status();
     assert.equal(next.registered, false);
     assert.equal(next.buildPolicyId, buildPolicyId);
-    assert.equal((await (await submit()).json()).code, "invalid_challenge");
+    const consumed = await (await submit()).json();
+    assert.equal(consumed.code, "invalid_challenge");
+    assert.equal(consumed.buildPolicyId, undefined);
   }, true, Date.parse("2024-02-07T21:09:00Z"));
 });
 
@@ -270,6 +274,16 @@ test("canonical payload matches the Swift interoperability vector", async () => 
   const fixture = JSON.parse(await readFile("tests/fixtures/request-signing.json", "utf8"));
   const payload = await requestPayload(new Request(fixture.url, fixture), fixture.appId, fixture.challenge);
   assert.equal(createHash("sha256").update(payload).digest("hex"), fixture.payloadHash);
+});
+
+test("canonical request targets match the Swift interoperability vectors", async () => {
+  const fixture = JSON.parse(await readFile("tests/fixtures/request-signing.json", "utf8"));
+  const targets = JSON.parse(await readFile("tests/fixtures/request-targets.json", "utf8"));
+  for (const target of targets) {
+    const payload = await requestPayload(new Request(target.url, fixture), fixture.appId, fixture.challenge);
+    assert.equal(payload.toString("utf8").split("\n")[4], target.target, target.name);
+    assert.equal(createHash("sha256").update(payload).digest("hex"), target.payloadHash, target.name);
+  }
 });
 
 test("development keys are usable only while development attestations are allowed for that app", async () => {

@@ -131,9 +131,11 @@ The client API is unchanged by the shared Worker architecture.
 
 Enrollment challenges include an opaque `buildPolicyId` alongside
 `{challenge,registered,expiresIn:300}`. A verified build excluded by policy
-receives HTTP 403 `build_not_allowed`. Discard that proof and retain the denial
-across launches. Check registration and wait for the app, OS, or policy revision
-to change before generating another key.
+receives HTTP 403 `build_not_allowed` with the rejecting `buildPolicyId`. Use
+the revision from the denial because policy can change after challenge issuance.
+Discard the consumed proof and retain the denial for the installation that
+produced it. Check registration before retrying after an installation, OS or
+policy change. Older Workers can omit the revision on a denial.
 
 Challenges are single-use and scoped to app, caller audience, key, and purpose.
 The shared Worker stores enrollments and counters. Re-enrollment preserves the
