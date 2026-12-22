@@ -37,15 +37,18 @@ authRoutes.post("/:operation", async (context) => {
     if (result.ok !== true) {
       const buildPolicyId = operation === "attest" && status === 403 && result.code === "build_not_allowed" &&
         typeof result.buildPolicyId === "string" ? result.buildPolicyId : undefined;
-      return context.json({ error: "Authentication rejected", code: result.code, buildPolicyId }, status as 400 | 401 | 403 | 413);
+      const registered = buildPolicyId !== undefined && typeof result.registered === "boolean" ? result.registered : undefined;
+      return context.json({ error: "Authentication rejected", code: result.code, buildPolicyId, registered }, status as 400 | 401 | 403 | 413);
     }
     if (operation === "attest") return context.body(null, 204);
     if (typeof result.challenge !== "string" || typeof result.registered !== "boolean" || typeof result.expiresIn !== "number" ||
-      (result.buildPolicyId !== undefined && typeof result.buildPolicyId !== "string")) {
+      (result.buildPolicyId !== undefined && typeof result.buildPolicyId !== "string") ||
+      (result.keyStatus !== undefined && !["unknown", "registered", "revoked"].includes(result.keyStatus as string))) {
       throw new Error("Invalid challenge response");
     }
     return context.json({
-      challenge: result.challenge, registered: result.registered, expiresIn: result.expiresIn, buildPolicyId: result.buildPolicyId,
+      challenge: result.challenge, registered: result.registered, expiresIn: result.expiresIn,
+      buildPolicyId: result.buildPolicyId, keyStatus: result.keyStatus,
     });
   } catch {
     return context.json({ error: "Authentication service unavailable", code: "verification_unavailable" }, 503);

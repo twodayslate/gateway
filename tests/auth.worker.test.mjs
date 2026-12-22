@@ -204,7 +204,9 @@ test("gateway forwards build policy denials and the enrollment policy revision",
     assert.equal(rejected.code, "build_not_allowed");
     assert.equal(rejected.buildPolicyId, buildPolicyId);
     const next = await status();
-    assert.equal(next.registered, false);
+    assert.equal(next.registered, true);
+    assert.equal(next.keyStatus, "registered");
+    assert.equal(rejected.registered, true);
     assert.equal(next.buildPolicyId, buildPolicyId);
     const consumed = await (await submit()).json();
     assert.equal(consumed.code, "invalid_challenge");
@@ -295,7 +297,8 @@ test("development keys are usable only while development attestations are allowe
         .bind(keyId, apps.one.appleAppIds[0]).run();
       const response = await post(mf, "challenge", { appId: "one", keyId, purpose: "assertion" });
       const challenge = await response.json();
-      assert.equal(challenge.registered, allowDevelopmentEnvironment);
+      assert.equal(challenge.registered, true);
+      assert.equal(challenge.keyStatus, allowDevelopmentEnvironment ? "registered" : "revoked");
       if (!allowDevelopmentEnvironment) {
         const result = await send(mf, request("/ai/chat", {
           "x-gateway-app-id": "one", "x-gateway-app-attest-key-id": keyId,
