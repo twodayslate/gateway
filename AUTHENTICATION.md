@@ -111,8 +111,10 @@ configured, so authorization does not silently move to another destination.
 Malformed gateway configuration returns 503. Shared-service errors are recorded
 as `verification_unavailable`; observation traffic continues, while enforced
 traffic returns 503. Missing or invalid authentication on enforced routes
-returns 401. Enrollment endpoints always require valid registration and return
-503 when the binding is unavailable.
+returns 401. Verified build-policy denials return 403 `build_not_allowed`, while
+the key remains registered. Attestation submissions are always verified,
+including in observation mode. Enrollment endpoints return 503 when the binding
+is unavailable.
 
 ## Client protocol
 
@@ -129,13 +131,18 @@ The client API is unchanged by the shared Worker architecture.
    `x-gateway-app-attest-key-id`, `x-gateway-app-attest-challenge`, and
    `x-gateway-app-attest-assertion` headers.
 
-Enrollment challenges include an opaque `buildPolicyId` alongside
-`{challenge,registered,expiresIn:300}`. A verified build excluded by policy
-receives HTTP 403 `build_not_allowed` with the rejecting `buildPolicyId`. Use
-the revision from the denial because policy can change after challenge issuance.
-Discard the consumed proof and retain the denial for the installation that
-produced it. Check registration before retrying after an installation, OS or
-policy change. Older Workers can omit the revision on a denial.
+Challenges return `{challenge,registered,keyStatus,expiresIn:300}`. The
+`keyStatus` distinguishes unknown, registered, and revoked keys. Enrollment
+challenges also include an opaque `buildPolicyId`.
+
+A verified attestation for a build excluded by policy still registers the key
+and returns HTTP 403 `build_not_allowed` with `registered: true` and the rejecting
+`buildPolicyId`. Retain the key and obtain a fresh assertion challenge. Each
+signed request enforces the current build policy; denied requests on enforced
+routes return HTTP 403 with code `build_not_allowed` and advance the verified
+assertion's counter. An allowed build can reuse the enrollment. Older Workers
+can omit the registration flag or policy revision; check registration before
+attempting recovery as described in the shared identity documentation.
 
 Challenges are single-use and scoped to app, caller audience, key, and purpose.
 The shared Worker stores enrollments and counters. Re-enrollment preserves the
