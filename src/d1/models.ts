@@ -13,4 +13,8 @@ export interface RequestModel {
   status_code: number;
   error: string;
   bundle_version: string;
+  auth_app_id: string | null;
+  auth_service_id: string | null;
+  auth_mode: string | null;
+  auth_result: string | null;
 }

@@ -1,9 +1,9 @@
 import { Context } from "hono";
-import { Bindings } from "../bindings";
+import { Bindings, Variables } from "../bindings";
 import HeaderUtils from "../header_utils";
 
 class D1 {
-  constructor(readonly context: Context<{ Bindings: Bindings }>) {}
+  constructor(readonly context: Context<{ Bindings: Bindings; Variables: Variables }>) {}
 
   async saveAnalyticsParams() {
     const userAgent = this.context.req.raw.headers.get("user-agent");
@@ -17,6 +17,7 @@ class D1 {
     const url = this.context.req.raw.url;
     const headers = new HeaderUtils(this.context.req.raw.headers).removeSensitiveHeaders().toJsonString();
     const response = this.context.res.clone();
+    const authentication = this.context.get("authentication");
 
     await this.context.env.DB.prepare(
       `
@@ -31,9 +32,13 @@ class D1 {
                               headers,
                               status_code,
                               error,
-                              bundle_version
+                              bundle_version,
+                              auth_app_id,
+                              auth_service_id,
+                              auth_mode,
+                              auth_result
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
     `,
     )
       .bind(
@@ -49,6 +54,10 @@ class D1 {
         response.status,
         response.ok ? null : await response.text(),
         xBundleVersion,
+        authentication?.appId ?? null,
+        authentication?.serviceId ?? null,
+        authentication?.mode ?? null,
+        authentication?.result ?? null,
       )
       .run();
   }

@@ -8,7 +8,10 @@ class HeaderUtils {
    * A function to remove sensitive headers from a Headers object.
    */
   removeSensitiveHeaders() {
-    const sensitiveHeaders = ["Authorization", "x-gateway-service-token"];
+    const sensitiveHeaders = [
+      "Authorization", "x-gateway-service-token", "x-gateway-developer-key",
+      "x-gateway-app-attest-assertion", "x-gateway-app-attest-challenge", "x-gateway-app-attest-key-id",
+    ];
 
     for (const header of sensitiveHeaders) {
       this.headers.delete(header);

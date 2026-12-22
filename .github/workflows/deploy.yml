@@ -11,7 +11,7 @@ jobs:
     name: Test/Lint
     strategy:
       matrix:
-        node-version: [16, 18]
+        node-version: [24]
     steps:
     - uses: actions/checkout@v4
     - name: Use Node.js ${{ matrix.node-version }}
@@ -19,7 +19,9 @@ jobs:
       with:
         node-version: ${{ matrix.node-version }}
     - run: npm ci
+    - run: npm run typecheck
     - run: npm run test
+    - run: npm run test:worker
     - run: npm run lint
       env:
         CI: true
@@ -28,10 +30,13 @@ jobs:
     name: Deploy
     needs: build
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: Deploy
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          preCommands: wrangler d1 migrations apply gateway --env production
+          preCommands: wrangler d1 migrations apply gateway --env production --remote
           command: deploy --env production

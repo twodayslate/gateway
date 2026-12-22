@@ -1,14 +1,20 @@
 import { Context } from "hono";
+import type { Authentication } from "./middleware/authenticate";
 
 /**
  * Bindings are the environment variables that are set by the Cloudflare Worker.
  */
 export type Bindings = {
-  [key: string]: string | null | undefined;
+  [key: string]: unknown;
 } & {
   DB: D1Database;
   DELETE_OLD_DATA_BEFORE: string;
   DELETE_OLD_DATA_CRON: string;
+  GATEWAY_AUTH_MODE?: string;
+  GATEWAY_APPS?: string;
+  GATEWAY_SERVICES?: string;
+  APP_ATTEST?: Fetcher;
+  APP_ATTEST_AUDIENCE?: string;
 };
 
 /**
@@ -17,6 +23,8 @@ export type Bindings = {
  */
 export type Variables = {
   token: string;
+  authentication: Authentication;
+  restrictRedirects: boolean;
 };
 
 export type AppContext = Context<{ Bindings: Bindings; Variables: Variables }>;

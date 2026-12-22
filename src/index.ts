@@ -6,10 +6,14 @@ import HeaderUtils from "./header_utils";
 import analytics from "./middleware/analytics";
 import validate from "./middleware/validate";
 import cron from "./crons/cron";
+import authenticate from "./middleware/authenticate";
+import { authRoutes } from "./auth/routes";
 
 export const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
 app.use("*", analytics());
+app.route("/_gateway/auth", authRoutes);
+app.use("*", authenticate());
 app.use("*", validate());
 
 app.all("*", async (context: AppContext) => {
@@ -46,10 +50,12 @@ app.all("*", async (context: AppContext) => {
   }
 
   // Make the request to the designated service
-  const response = await fetch(url, {
+  // Select the Worker overload when Node crypto's types also declare global fetch.
+  const response = await (fetch as typeof self.fetch)(url, {
     method: clone.method,
     body: clone.body,
     headers: headers,
+    redirect: context.get("restrictRedirects") ? "manual" : "follow",
   });
 
   // If the response is not a stream forward it as it is.

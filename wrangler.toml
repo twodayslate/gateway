@@ -1,6 +1,7 @@
 name = "gateway"
 main = "src/index.ts"
-compatibility_date = "2023-10-30"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
 
 ############################# LOCAL #################################
 
@@ -14,7 +15,12 @@ database_id = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
 migrations_table = "migrations"
 migrations_dir = "migrations"
 
+[[services]]
+binding = "APP_ATTEST"
+service = "app-attest-development"
+
 [vars]
+APP_ATTEST_AUDIENCE = "gateway"
 DELETE_OLD_DATA_BEFORE = "-5 minutes" # Standard SQL format
 DELETE_OLD_DATA_CRON = "0 0 * * SUN" # check crons under triggers section
 
@@ -34,5 +40,10 @@ migrations_table = "migrations"
 migrations_dir = "migrations"
 
 [env.production.vars]
+APP_ATTEST_AUDIENCE = "gateway"
 DELETE_OLD_DATA_BEFORE = "-3 months" # Standard SQL format
 DELETE_OLD_DATA_CRON = "0 0 * * SUN" # check crons under env.production.triggers section
+
+[[env.production.services]]
+binding = "APP_ATTEST"
+service = "app-attest"
