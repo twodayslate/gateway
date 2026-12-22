@@ -7,7 +7,7 @@ interface ServiceResponse {
 
 const failureCodes = new Set([
   "missing", "unknown_app", "audience_not_allowed", "invalid_request", "invalid_developer_key",
-  "invalid_assertion", "unknown_key", "invalid_challenge", "invalid_counter", "invalid_attestation",
+  "invalid_assertion", "unknown_key", "invalid_challenge", "invalid_counter", "invalid_attestation", "build_not_allowed",
 ]);
 
 export function attestAudience(env: Bindings): string {

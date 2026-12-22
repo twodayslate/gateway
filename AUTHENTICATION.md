@@ -129,10 +129,16 @@ The client API is unchanged by the shared Worker architecture.
    `x-gateway-app-attest-key-id`, `x-gateway-app-attest-challenge`, and
    `x-gateway-app-attest-assertion` headers.
 
-Challenge responses are `{challenge,registered,expiresIn:300}`. Challenges are
-single-use and scoped to app, caller audience, key, and purpose. Enrollment and
-counters live centrally. Re-enrollment does not reset counters. Serialize
-signing and sending per key; SwiftGateway handles this within the process.
+Enrollment challenges include an opaque `buildPolicyId` alongside
+`{challenge,registered,expiresIn:300}`. A verified build excluded by policy
+receives HTTP 403 `build_not_allowed`. Discard that proof and retain the denial
+across launches. Check registration and wait for the app, OS, or policy revision
+to change before generating another key.
+
+Challenges are single-use and scoped to app, caller audience, key, and purpose.
+The shared Worker stores enrollments and counters. Re-enrollment preserves the
+counter. Serialize signing and sending per key. SwiftGateway handles this within
+the process.
 
 The canonical payload is UTF-8, newline separated, without a trailing newline:
 

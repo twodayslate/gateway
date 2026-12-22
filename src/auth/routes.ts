@@ -34,12 +34,15 @@ authRoutes.post("/:operation", async (context) => {
       appId: body.appId, keyId: body.keyId,
       ...(operation === "challenge" ? { purpose: body.purpose } : { challenge: body.challenge, attestation: body.attestation }),
     });
-    if (result.ok !== true) return context.json({ error: "Authentication rejected", code: result.code }, status as 400 | 401 | 413);
+    if (result.ok !== true) return context.json({ error: "Authentication rejected", code: result.code }, status as 400 | 401 | 403 | 413);
     if (operation === "attest") return context.body(null, 204);
-    if (typeof result.challenge !== "string" || typeof result.registered !== "boolean" || typeof result.expiresIn !== "number") {
+    if (typeof result.challenge !== "string" || typeof result.registered !== "boolean" || typeof result.expiresIn !== "number" ||
+      (result.buildPolicyId !== undefined && typeof result.buildPolicyId !== "string")) {
       throw new Error("Invalid challenge response");
     }
-    return context.json({ challenge: result.challenge, registered: result.registered, expiresIn: result.expiresIn });
+    return context.json({
+      challenge: result.challenge, registered: result.registered, expiresIn: result.expiresIn, buildPolicyId: result.buildPolicyId,
+    });
   } catch {
     return context.json({ error: "Authentication service unavailable", code: "verification_unavailable" }, 503);
   }

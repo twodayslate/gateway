@@ -183,6 +183,31 @@ test("gateway challenge endpoints preserve scoping, expiry, and single use", asy
   });
 });
 
+test("gateway forwards build policy denials and the enrollment policy revision", async () => {
+  const fixture = JSON.parse(await readFile("tests/fixtures/apple-attestation-production.json", "utf8"));
+  const challenge = Buffer.from(fixture.challenge, "base64").toString("utf8");
+  const appleApps = { one: {
+    appleAppIds: ["V8H6LQ9448.io.uebelacker.AppAttestExample"], audiences: ["gateway"],
+    authenticatorExtensions: { allowedBundleVersions: ["42"] },
+  } };
+  await withWorker(configured({ APP_ATTEST_APPS: JSON.stringify(appleApps) }), async (mf, _gatewayDb, db) => {
+    const key = { appId: "one", keyId: fixture.keyId };
+    const status = async () => (await post(mf, "challenge", { ...key, purpose: "attestation" })).json();
+    const { buildPolicyId } = await status();
+    assert.match(buildPolicyId, /^[a-f0-9]{64}$/);
+    await db.prepare(`INSERT INTO app_attest_challenges VALUES (?1, 'one', 'gateway', ?2, 'attestation', ?3)`)
+      .bind(challenge, fixture.keyId, Date.now() + 60_000).run();
+    const submit = () => post(mf, "attest", { ...key, challenge, attestation: fixture.attestation });
+    const denial = await submit();
+    assert.equal(denial.status, 403);
+    assert.equal((await denial.json()).code, "build_not_allowed");
+    const next = await status();
+    assert.equal(next.registered, false);
+    assert.equal(next.buildPolicyId, buildPolicyId);
+    assert.equal((await (await submit()).json()).code, "invalid_challenge");
+  }, true, Date.parse("2024-02-07T21:09:00Z"));
+});
+
 test("valid Apple attestation enrolls on Workers, and re-enrollment preserves its counter", async () => {
   // Public fixture from node-app-attest; see fixtures/README.md for attribution.
   const fixture = JSON.parse(await readFile("tests/fixtures/apple-attestation-production.json", "utf8"));
