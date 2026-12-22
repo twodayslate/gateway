@@ -26,7 +26,8 @@ function validate(): MiddlewareHandler {
     // If the service token is not provided in the request headers, try to get it from the environment variables.
     // The environment variable name is the service host name in uppercase with all non-alphanumeric characters replaced with "_".
     const apiKey = toEnvKey(xGatewayServiceHost, xGatewayServiceProxy);
-    const token = xGatewayServiceToken || context.env[apiKey];
+    const configuredToken = context.env[apiKey];
+    const token = xGatewayServiceToken || (typeof configuredToken === "string" ? configuredToken : undefined);
 
     if (!token) {
       return context.json(

@@ -14,7 +14,7 @@ jobs:
     name: Test/Lint
     strategy:
       matrix:
-        node-version: [16, 18]
+        node-version: [24]
     steps:
     - uses: actions/checkout@v4
     - name: Use Node.js ${{ matrix.node-version }}
@@ -22,7 +22,9 @@ jobs:
       with:
         node-version: ${{ matrix.node-version }}
     - run: npm ci
+    - run: npm run typecheck
     - run: npm run test
+    - run: npm run test:worker
     - run: npm run lint
       env:
         CI: true

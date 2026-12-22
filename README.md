@@ -7,6 +7,11 @@
 
 ## Configuration
 
+Client authentication uses the private [shared App Attest Worker](https://github.com/twodayslate/app-attest)
+through a service binding. It supports multiple apps, app-scoped developer keys, and
+per-service App Attest enforcement. It defaults to observation for backwards
+compatibility. See [authentication setup and migration](./AUTHENTICATION.md).
+
 | Header                          | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 |---------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `x-gateway-service-host`        | The host for the API request                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |

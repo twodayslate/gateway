@@ -1,0 +1,293 @@
+import assert from "node:assert/strict";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { readFile, readdir } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+import { build } from "esbuild";
+import { Miniflare, Log, LogLevel, convertV4MiniflareOptions } from "miniflare";
+import { encode } from "cbor2";
+
+const helper = await build({
+  stdin: { contents: 'export { requestPayload } from "./src/auth/payload";', resolveDir: process.cwd() },
+  bundle: true, platform: "node", format: "esm", write: false,
+});
+const { requestPayload } = await import(`data:text/javascript;base64,${Buffer.from(helper.outputFiles[0].text).toString("base64")}`);
+const attestRoot = dirname(dirname(fileURLToPath(import.meta.resolve("@twodayslate/app-attest/worker"))));
+await build({
+  entryPoints: [join(attestRoot, "src/index.ts")], bundle: true, platform: "node", format: "esm",
+  target: "es2022", external: ["node:*"], outfile: ".wrangler/test-build/app-attest.js",
+});
+const developerKey = "test-developer-key-with-at-least-32-characters";
+const apps = {
+  one: { appleAppIds: ["TEAM123456.com.example.one"], services: ["ai", "weather"] },
+  two: { appleAppIds: ["OTHER12345.com.example.two"], services: ["weather"] },
+};
+const services = {
+  ai: { host: "api.example.com", pathPrefix: "/ai", authMode: "enforce" },
+  weather: { host: "api.example.com", pathPrefix: "/weather" },
+};
+
+async function withWorker(bindings, run, bindService = true, fixtureTime) {
+  const { APP_ATTEST_APPS, APP_ATTEST_DEVELOPER_KEYS, ...gatewayBindings } = bindings;
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    workers: [{
+      name: "gateway", scriptPath: ".wrangler/test-build/index.js", modules: true,
+      compatibilityDate: "2026-12-01", compatibilityFlags: ["nodejs_compat"],
+      d1Databases: { DB: "gateway-test" },
+      serviceBindings: bindService ? { APP_ATTEST: "app-attest" } : {},
+      bindings: { API_EXAMPLE_COM_API_KEY: "upstream-token", APP_ATTEST_AUDIENCE: "gateway", ...gatewayBindings },
+      outboundService: async (request) => new Response(JSON.stringify({
+        url: request.url, headers: Object.fromEntries(request.headers), body: await request.text(),
+      }), { headers: { "Content-Type": "application/json" } }),
+    }, {
+      name: "app-attest", script: (fixtureTime ? `Date.now = () => ${fixtureTime};\n` : "") + await readFile(".wrangler/test-build/app-attest.js", "utf8"), modules: true,
+      compatibilityDate: "2026-12-01", compatibilityFlags: ["nodejs_compat"],
+      d1Databases: { DB: "attest-test" },
+      bindings: { APP_ATTEST_APPS, APP_ATTEST_DEVELOPER_KEYS },
+    }], log: new Log(LogLevel.ERROR),
+  }));
+  try {
+    const db = await mf.getD1Database("DB", "gateway");
+    const authDb = await mf.getD1Database("DB", "app-attest");
+    for (const file of (await readdir("migrations")).sort()) {
+      for (const statement of (await readFile(`migrations/${file}`, "utf8")).split(";")) {
+        if (statement.trim()) await db.prepare(statement).run();
+      }
+    }
+    for (const file of (await readdir(join(attestRoot, "migrations"))).sort()) {
+      for (const statement of (await readFile(join(attestRoot, "migrations", file), "utf8")).split(";")) {
+        if (statement.trim()) await authDb.prepare(statement).run();
+      }
+    }
+    await run(mf, db, authDb);
+  } finally {
+    await mf.dispose();
+  }
+}
+
+const configured = (extra = {}) => ({
+  GATEWAY_APPS: JSON.stringify(Object.fromEntries(Object.entries(apps).map(([id, app]) => [id, { services: app.services }]))),
+  GATEWAY_SERVICES: JSON.stringify(services),
+  APP_ATTEST_APPS: JSON.stringify(Object.fromEntries(Object.entries(apps).map(([id, app]) => [id, { ...app, audiences: ["gateway", "apnw"] }]))),
+  APP_ATTEST_DEVELOPER_KEYS: JSON.stringify({ one: [developerKey] }), ...extra,
+});
+
+function request(path = "/ai/chat", extraHeaders = {}, body = '{"message":"hello"}') {
+  return new Request(`https://gateway.example${path}`, {
+    method: "POST", body,
+    headers: {
+      "content-type": "application/json", "x-gateway-service-host": "api.example.com",
+      "x-gateway-service-auth-type": "HEADER", "x-gateway-service-auth-key": "Authorization",
+      "x-gateway-service-auth-prefix": "Bearer", ...extraHeaders,
+    },
+  });
+}
+
+const send = (mf, req) => mf.dispatchFetch(req.url, { method: req.method, headers: req.headers, body: req.body, duplex: "half" });
+const post = (mf, operation, body) => mf.dispatchFetch(`https://gateway.example/_gateway/auth/${operation}`, {
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+});
+
+async function analytics(db) {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const row = await db.prepare("SELECT * FROM requests ORDER BY id DESC LIMIT 1").first();
+    if (row) return row;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail("Analytics were not saved");
+}
+
+test("default observation preserves legacy requests and records missing authentication", async () => {
+  await withWorker({ APP_ATTEST_APPS: "{}", APP_ATTEST_DEVELOPER_KEYS: "{}" }, async (mf, db) => {
+    const response = await send(mf, request("/legacy?query=%25"));
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).body, '{"message":"hello"}');
+    const row = await analytics(db);
+    assert.equal(row.auth_mode, "observe");
+    assert.equal(row.auth_result, "missing");
+  });
+});
+
+test("observation records an invalid developer key while allowing the request", async () => {
+  await withWorker(configured(), async (mf, db) => {
+    const response = await send(mf, request("/weather", {
+      "x-gateway-app-id": "one", "x-gateway-developer-key": "invalid",
+    }));
+    assert.equal(response.status, 200);
+    const upstream = await response.json();
+    assert.equal(upstream.headers["x-gateway-developer-key"], undefined);
+    const row = await analytics(db);
+    assert.equal(row.auth_result, "invalid_developer_key");
+    assert.equal(row.auth_service_id, "weather");
+    assert.equal(JSON.parse(row.headers)["x-gateway-developer-key"], undefined);
+  });
+});
+
+test("service enforcement is determined by the destination while other services remain in observation", async () => {
+  await withWorker(configured(), async (mf) => {
+    assert.equal((await send(mf, request("/ai/chat", { "x-gateway-service-id": "weather" }))).status, 401);
+    assert.equal((await send(mf, request("/weather"))).status, 200);
+    assert.equal((await send(mf, request("/ai/chat", { "x-gateway-service-host": "API.EXAMPLE.COM.:443" }))).status, 401);
+    assert.equal((await send(mf, request("/ai%252Fchat"))).status, 400);
+    assert.equal((await send(mf, request("/air"))).status, 200);
+  });
+});
+
+test("developer keys are scoped to their app and its allowed services, and are removed upstream", async () => {
+  await withWorker(configured(), async (mf, db) => {
+    const response = await send(mf, request("/ai/chat", { "x-gateway-app-id": "one", "x-gateway-developer-key": developerKey }));
+    assert.equal(response.status, 200);
+    const upstream = await response.json();
+    assert.ok(!Object.keys(upstream.headers).some((header) => header.startsWith("x-gateway-")));
+    assert.equal(upstream.headers.authorization, "Bearer upstream-token");
+    assert.equal((await analytics(db)).auth_result, "developer_key");
+    const otherApp = await send(mf, request("/ai/chat", { "x-gateway-app-id": "two", "x-gateway-developer-key": developerKey }));
+    assert.equal(otherApp.status, 401);
+    assert.equal((await otherApp.json()).code, "service_not_allowed");
+  });
+});
+
+test("global enforcement cannot be weakened by a service observation policy and rejects unknown destinations", async () => {
+  await withWorker(configured({ GATEWAY_AUTH_MODE: "enforce" }), async (mf) => {
+    assert.equal((await send(mf, request("/weather"))).status, 401);
+    assert.equal((await send(mf, request("/unregistered", { "x-gateway-app-id": "one", "x-gateway-developer-key": developerKey }))).status, 401);
+  });
+});
+
+test("malformed auth configuration fails explicitly instead of silently disabling enforcement", async () => {
+  await withWorker(configured({ GATEWAY_SERVICES: "invalid-json" }), async (mf) => {
+    assert.equal((await send(mf, request())).status, 503);
+  });
+});
+
+test("gateway challenge endpoints preserve scoping, expiry, and single use", async () => {
+  await withWorker(configured(), async (mf, _gatewayDb, db) => {
+    const keyId = Buffer.alloc(32, 1).toString("base64");
+    const response = await post(mf, "challenge", { appId: "one", keyId, purpose: "attestation" });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const { challenge, registered } = await response.json();
+    assert.equal(registered, false);
+    const payload = { appId: "one", keyId, challenge, attestation: "AA==" };
+    const result = await Promise.all([post(mf, "attest", payload), post(mf, "attest", payload)]);
+    const codes = await Promise.all(result.map(async (item) => (await item.json()).code));
+    assert.deepEqual(codes.sort(), ["invalid_attestation", "invalid_challenge"]);
+    assert.equal((await post(mf, "challenge", { appId: "unknown", keyId, purpose: "assertion" })).status, 401);
+    const fresh = await (await post(mf, "challenge", { appId: "one", keyId, purpose: "attestation" })).json();
+    const wrongApp = await post(mf, "attest", { ...payload, appId: "two", challenge: fresh.challenge });
+    assert.equal((await wrongApp.json()).code, "invalid_challenge");
+    await db.prepare("UPDATE app_attest_challenges SET expires_at = 0").run();
+    const expired = await post(mf, "attest", { ...payload, challenge: fresh.challenge });
+    assert.equal((await expired.json()).code, "invalid_challenge");
+  });
+});
+
+test("valid Apple attestation enrolls on Workers, and re-enrollment preserves its counter", async () => {
+  // Public fixture from node-app-attest; see fixtures/README.md for attribution.
+  const fixture = JSON.parse(await readFile("tests/fixtures/apple-attestation-production.json", "utf8"));
+  const challenge = Buffer.from(fixture.challenge, "base64").toString("utf8");
+  const appleApps = { one: { appleAppIds: ["V8H6LQ9448.io.uebelacker.AppAttestExample"], audiences: ["gateway"] } };
+  await withWorker(configured({ APP_ATTEST_APPS: JSON.stringify(appleApps) }), async (mf, _gatewayDb, db) => {
+    const enroll = async () => {
+      await db.prepare(`INSERT INTO app_attest_challenges VALUES (?1, 'one', 'gateway', ?2, 'attestation', ?3)`)
+        .bind(challenge, fixture.keyId, Date.now() + 60_000).run();
+      const response = await post(mf, "attest", { appId: "one", keyId: fixture.keyId, challenge, attestation: fixture.attestation });
+      assert.equal(response.status, 204, await response.text());
+    };
+    await enroll();
+    await db.prepare("UPDATE app_attest_keys SET sign_count = 7").run();
+    await enroll();
+    const key = await db.prepare("SELECT * FROM app_attest_keys").first();
+    assert.equal(key.sign_count, 7);
+    assert.match(key.public_key, /BEGIN PUBLIC KEY/);
+  }, true, Date.parse("2024-02-07T21:09:00Z"));
+});
+
+test("signed requests verify on Workers, preserve the body, and advance counters atomically", async () => {
+  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const keyId = Buffer.alloc(32, 2).toString("base64");
+  const sha256 = (bytes) => createHash("sha256").update(bytes).digest();
+  await withWorker(configured(), async (mf, _gatewayDb, db) => {
+    await db.prepare("INSERT INTO app_attest_keys VALUES ('one', ?1, ?2, ?3, 'production', 0, CURRENT_TIMESTAMP)")
+      .bind(keyId, apps.one.appleAppIds[0], publicKey.export({ format: "pem", type: "spki" })).run();
+    async function signed(counter, mutate = false) {
+      const response = await post(mf, "challenge", { appId: "one", keyId, purpose: "assertion" });
+      const { challenge, registered } = await response.json();
+      assert.equal(registered, true);
+      const req = request("/ai/chat?model=test", { "x-gateway-app-id": "one" });
+      const authenticatorData = Buffer.concat([sha256(apps.one.appleAppIds[0]), Buffer.alloc(5)]);
+      authenticatorData.writeUInt32BE(counter, 33);
+      const nonce = sha256(Buffer.concat([authenticatorData, sha256(await requestPayload(req, "one", challenge))]));
+      const assertion = Buffer.from(encode({
+        signature: new Uint8Array(sign("sha256", nonce, privateKey)), authenticatorData: new Uint8Array(authenticatorData),
+      })).toString("base64");
+      return request("/ai/chat?model=test", {
+        "x-gateway-app-id": "one", "x-gateway-app-attest-key-id": keyId,
+        "x-gateway-app-attest-challenge": challenge, "x-gateway-app-attest-assertion": assertion,
+      }, mutate ? '{"message":"changed"}' : '{"message":"hello"}');
+    }
+    const original = await signed(1);
+    const response = await send(mf, original.clone());
+    assert.equal(response.status, 200, await response.clone().text());
+    assert.equal((await response.json()).body, '{"message":"hello"}');
+    assert.equal((await send(mf, original.clone())).status, 401);
+    assert.equal((await send(mf, await signed(2, true))).status, 401);
+    const concurrent = await Promise.all([signed(2), signed(2)]);
+    const statuses = await Promise.all(concurrent.map(async (req) => (await send(mf, req)).status));
+    assert.deepEqual(statuses.sort(), [200, 401]);
+    const key = await db.prepare("SELECT sign_count FROM app_attest_keys").first();
+    assert.equal(key.sign_count, 2);
+  });
+});
+
+test("canonical payload matches the Swift interoperability vector", async () => {
+  const fixture = JSON.parse(await readFile("tests/fixtures/request-signing.json", "utf8"));
+  const payload = await requestPayload(new Request(fixture.url, fixture), fixture.appId, fixture.challenge);
+  assert.equal(createHash("sha256").update(payload).digest("hex"), fixture.payloadHash);
+});
+
+test("development keys are usable only while development attestations are allowed for that app", async () => {
+  for (const allowDevelopmentEnvironment of [false, true]) {
+    const appConfig = Object.fromEntries(Object.entries(apps).map(([id, app]) => [id, { ...app, audiences: ["gateway"], allowDevelopmentEnvironment }]));
+    await withWorker(configured({ APP_ATTEST_APPS: JSON.stringify(appConfig) }), async (mf, _gatewayDb, db) => {
+      const keyId = Buffer.alloc(32, 3).toString("base64");
+      await db.prepare("INSERT INTO app_attest_keys VALUES ('one', ?1, ?2, 'unused', 'development', 0, CURRENT_TIMESTAMP)")
+        .bind(keyId, apps.one.appleAppIds[0]).run();
+      const response = await post(mf, "challenge", { appId: "one", keyId, purpose: "assertion" });
+      const challenge = await response.json();
+      assert.equal(challenge.registered, allowDevelopmentEnvironment);
+      if (!allowDevelopmentEnvironment) {
+        const result = await send(mf, request("/ai/chat", {
+          "x-gateway-app-id": "one", "x-gateway-app-attest-key-id": keyId,
+          "x-gateway-app-attest-challenge": challenge.challenge, "x-gateway-app-attest-assertion": "AA==",
+        }));
+        assert.equal((await result.json()).code, "unknown_key");
+      }
+    });
+  }
+});
+
+
+test("the gateway supplies its trusted audience and ignores caller audience fields", async () => {
+  await withWorker(configured(), async (mf, _gatewayDb, db) => {
+    const keyId = Buffer.alloc(32, 9).toString("base64");
+    const response = await post(mf, "challenge", { appId: "one", keyId, purpose: "assertion", audience: "apnw" });
+    assert.equal(response.status, 200);
+    const { challenge } = await response.json();
+    assert.equal((await db.prepare("SELECT audience FROM app_attest_challenges WHERE challenge = ?1").bind(challenge).first()).audience, "gateway");
+    assert.equal((await post(mf, "verify", { developerKey, appId: "one" })).status, 404);
+  });
+});
+
+test("binding outages allow observation traffic and return 503 for enforced services", async () => {
+  await withWorker(configured(), async (mf) => {
+    const headers = { "x-gateway-app-id": "one", "x-gateway-developer-key": developerKey };
+    assert.equal((await send(mf, request("/weather", headers))).status, 200);
+    const response = await send(mf, request("/ai/chat", headers));
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).code, "verification_unavailable");
+    const challenge = await post(mf, "challenge", { appId: "one", keyId: Buffer.alloc(32).toString("base64"), purpose: "attestation" });
+    assert.equal(challenge.status, 503);
+  }, false);
+});
