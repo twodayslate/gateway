@@ -21,7 +21,7 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20230419.0",
-    "@twodayslate/app-attest": "https://codeload.github.com/twodayslate/app-attest/tar.gz/7870633ba25ec63239091f6eb96f4da0674dcfc5",
+    "@twodayslate/app-attest": "https://codeload.github.com/twodayslate/app-attest/tar.gz/1e1f8c6edd99f19d96c0b5666c11f771d94b6b47",
     "@types/jest": "^29.5.8",
     "@typescript-eslint/eslint-plugin": "^6.11.0",
     "better-sqlite3": "^13.2.0",

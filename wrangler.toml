@@ -28,6 +28,9 @@ DELETE_OLD_DATA_CRON = "0 0 * * SUN" # check crons under triggers section
 
 [env.production]
 name = "gateway"
+workers_dev = true
+preview_urls = false
+routes = [{ pattern = "gateway-service.app", custom_domain = true }]
 
 [env.production.triggers]
 crons = ["0 0 * * SUN"] # At 12:00 AM, every sunday
@@ -41,6 +44,8 @@ migrations_dir = "migrations"
 
 [env.production.vars]
 APP_ATTEST_AUDIENCE = "gateway"
+GATEWAY_AUTH_MODE = "observe"
+GATEWAY_APPS = '{"chain_of_custody":{"services":[]}}'
 DELETE_OLD_DATA_BEFORE = "-3 months" # Standard SQL format
 DELETE_OLD_DATA_CRON = "0 0 * * SUN" # check crons under env.production.triggers section
 
