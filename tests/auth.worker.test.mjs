@@ -204,7 +204,9 @@ test("gateway forwards build policy denials and the enrollment policy revision",
     assert.equal(rejected.code, "build_not_allowed");
     assert.equal(rejected.buildPolicyId, buildPolicyId);
     const next = await status();
-    assert.equal(next.registered, false);
+    assert.equal(next.registered, true);
+    assert.equal(next.keyStatus, "registered");
+    assert.equal(rejected.registered, true);
     assert.equal(next.buildPolicyId, buildPolicyId);
     const consumed = await (await submit()).json();
     assert.equal(consumed.code, "invalid_challenge");
@@ -270,6 +272,47 @@ test("signed requests verify on Workers, preserve the body, and advance counters
   });
 });
 
+test("signed build policy denials return 403 and preserve the key for an allowed build", async () => {
+  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const keyId = Buffer.alloc(32, 4).toString("base64");
+  const sha256 = (bytes) => createHash("sha256").update(bytes).digest();
+  const appConfig = { one: {
+    appleAppIds: apps.one.appleAppIds, audiences: ["gateway"],
+    authenticatorExtensions: { allowedBundleVersions: ["42"] },
+  } };
+  await withWorker(configured({ APP_ATTEST_APPS: JSON.stringify(appConfig) }), async (mf, _gatewayDb, db) => {
+    await db.prepare("INSERT INTO app_attest_keys VALUES ('one', ?1, ?2, ?3, 'production', 0, CURRENT_TIMESTAMP)")
+      .bind(keyId, apps.one.appleAppIds[0], publicKey.export({ format: "pem", type: "spki" })).run();
+    async function signed(counter, bundleVersion) {
+      const response = await post(mf, "challenge", { appId: "one", keyId, purpose: "assertion" });
+      const { challenge, registered, keyStatus } = await response.json();
+      assert.equal(registered, true);
+      assert.equal(keyStatus, "registered");
+      const req = request("/ai/chat", { "x-gateway-app-id": "one" });
+      const authenticatorData = Buffer.concat([
+        sha256(apps.one.appleAppIds[0]), Buffer.from([0x80]), Buffer.alloc(4),
+        Buffer.from(encode(new Map([["apple_bundle_version_01", bundleVersion]]))),
+      ]);
+      authenticatorData.writeUInt32BE(counter, 33);
+      const nonce = sha256(Buffer.concat([authenticatorData, sha256(await requestPayload(req, "one", challenge))]));
+      const assertion = Buffer.from(encode({
+        signature: new Uint8Array(sign("sha256", nonce, privateKey)), authenticatorData: new Uint8Array(authenticatorData),
+      })).toString("base64");
+      return request("/ai/chat", {
+        "x-gateway-app-id": "one", "x-gateway-app-attest-key-id": keyId,
+        "x-gateway-app-attest-challenge": challenge, "x-gateway-app-attest-assertion": assertion,
+      });
+    }
+    const denied = await send(mf, await signed(1, "41"));
+    assert.equal(denied.status, 403);
+    assert.equal((await denied.json()).code, "build_not_allowed");
+    assert.equal((await db.prepare("SELECT sign_count FROM app_attest_keys WHERE key_id = ?1").bind(keyId).first()).sign_count, 1);
+    const allowed = await send(mf, await signed(2, "42"));
+    assert.equal(allowed.status, 200, await allowed.clone().text());
+    assert.equal((await db.prepare("SELECT sign_count FROM app_attest_keys WHERE key_id = ?1").bind(keyId).first()).sign_count, 2);
+  });
+});
+
 test("canonical payload matches the Swift interoperability vector", async () => {
   const fixture = JSON.parse(await readFile("tests/fixtures/request-signing.json", "utf8"));
   const payload = await requestPayload(new Request(fixture.url, fixture), fixture.appId, fixture.challenge);
@@ -295,7 +338,8 @@ test("development keys are usable only while development attestations are allowe
         .bind(keyId, apps.one.appleAppIds[0]).run();
       const response = await post(mf, "challenge", { appId: "one", keyId, purpose: "assertion" });
       const challenge = await response.json();
-      assert.equal(challenge.registered, allowDevelopmentEnvironment);
+      assert.equal(challenge.registered, true);
+      assert.equal(challenge.keyStatus, allowDevelopmentEnvironment ? "registered" : "revoked");
       if (!allowDevelopmentEnvironment) {
         const result = await send(mf, request("/ai/chat", {
           "x-gateway-app-id": "one", "x-gateway-app-attest-key-id": keyId,

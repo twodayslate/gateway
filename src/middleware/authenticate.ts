@@ -75,7 +75,9 @@ export default function authenticate(): MiddlewareHandler {
     }
 
     if (auth.mode === "enforce" && auth.result !== "developer_key" && auth.result !== "app_attest") {
-      return context.json({ error: "Gateway authentication required", code: auth.result }, auth.result === "verification_unavailable" ? 503 : 401);
+      const status = auth.result === "verification_unavailable" ? 503 :
+        auth.result === "build_not_allowed" ? 403 : 401;
+      return context.json({ error: "Gateway authentication required", code: auth.result }, status);
     }
     return next();
   };
