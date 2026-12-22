@@ -200,11 +200,15 @@ test("gateway forwards build policy denials and the enrollment policy revision",
     const submit = () => post(mf, "attest", { ...key, challenge, attestation: fixture.attestation });
     const denial = await submit();
     assert.equal(denial.status, 403);
-    assert.equal((await denial.json()).code, "build_not_allowed");
+    const rejected = await denial.json();
+    assert.equal(rejected.code, "build_not_allowed");
+    assert.equal(rejected.buildPolicyId, buildPolicyId);
     const next = await status();
     assert.equal(next.registered, false);
     assert.equal(next.buildPolicyId, buildPolicyId);
-    assert.equal((await (await submit()).json()).code, "invalid_challenge");
+    const consumed = await (await submit()).json();
+    assert.equal(consumed.code, "invalid_challenge");
+    assert.equal(consumed.buildPolicyId, undefined);
   }, true, Date.parse("2024-02-07T21:09:00Z"));
 });
 
