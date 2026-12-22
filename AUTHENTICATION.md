@@ -7,7 +7,7 @@ owns upstream service permissions and the observation/enforcement rollout.
 APNW can bind to the same Worker with its own audience and request format.
 Pass the same `AppAttestIdentity` to the Swift gateway and APNW clients to reuse
 one enrollment and serialize their signed requests. See
-[shared Swift identity](https://github.com/twodayslate/app-attest/blob/main/docs/swift.md).
+[shared Swift identity](https://github.com/twodayslate/gateway-swift/blob/main/docs/app-attest.md).
 
 Existing clients continue to work by default. Missing or invalid credentials are
 recorded in analytics and allowed in `observe` mode. Enable enforcement per
@@ -169,6 +169,18 @@ Developer clients send `x-gateway-app-id` and `x-gateway-developer-key`. All
 also omitted from stored analytics headers.
 
 ## Rollout and verification
+
+Production is available at `https://gateway-service.app`. The checked-in
+configuration registers `chain_of_custody` for shared enrollment and keeps
+`GATEWAY_AUTH_MODE=observe`. Its empty service permission list grants no
+authenticated upstream access; configure `GATEWAY_SERVICES` and add the app's
+intended services before enabling enforcement. Existing clients continue through
+the observation rollout.
+
+The `Deploy` GitHub Actions workflow tests and lints pushes to `main`, applies
+D1 migrations, and deploys with the repository's locked Wrangler version. It
+uses the `CLOUDFLARE_API_TOKEN` repository secret and `CLOUDFLARE_ACCOUNT_ID`
+repository variable. Manual workflow dispatch repeats the same checks.
 
 1. Deploy/configure the shared service, including its D1 migration.
 2. Apply gateway D1 migrations and deploy gateway with its binding, apps, and
