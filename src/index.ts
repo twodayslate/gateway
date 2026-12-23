@@ -22,13 +22,12 @@ app.all("*", async (context: AppContext) => {
   const token = context.get("token");
 
   // Get the x-gateway-* headers
-  const xGatewayServiceHost = clone.headers.get("x-gateway-service-host")!;
   const xGatewayServiceAuthKey = clone.headers.get("x-gateway-service-auth-key");
   const xGatewayServiceAuthType = clone.headers.get("x-gateway-service-auth-type");
   const xGatewayAuthorizationPrefix = clone.headers.get("x-gateway-service-auth-prefix");
 
   // Set the host to the proxied service host
-  url.host = xGatewayServiceHost;
+  url.host = context.get("credentialPolicy").host;
 
   // remove all x-gateway-* headers from the request
   const headers = new HeaderUtils(clone.headers).removeGatewayHeaders().get();

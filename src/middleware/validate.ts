@@ -2,7 +2,7 @@ import { MiddlewareHandler } from "hono";
 import { ServiceType, TError } from "../types";
 import { toEnvKey } from "../utils";
 import { AppContext } from "../bindings";
-import { serviceToken } from "../keys";
+import { CredentialAuthorizationError, serviceToken } from "../keys";
 
 function validate(): MiddlewareHandler {
   return async (context: AppContext, next) => {
@@ -26,11 +26,15 @@ function validate(): MiddlewareHandler {
 
     // If the service token is not provided in the request headers, try to get it from the environment variables.
     // The environment variable name is the service host name in uppercase with all non-alphanumeric characters replaced with "_".
-    const apiKey = toEnvKey(xGatewayServiceHost, xGatewayServiceProxy);
+    const policy = context.get("credentialPolicy");
+    const apiKey = toEnvKey(policy.host, xGatewayServiceProxy);
     let token: string | undefined;
     try {
-      token = serviceToken(context.env, apiKey, xGatewayServiceToken);
-    } catch {
+      token = serviceToken(context.env, apiKey, xGatewayServiceToken, policy);
+    } catch (error) {
+      if (error instanceof CredentialAuthorizationError) {
+        return context.json({ error: "Gateway service authorization required", code: "service_not_authorized" }, 401);
+      }
       return context.json(<TError>{ error: "Invalid gateway key alias configuration." }, 503);
     }
 

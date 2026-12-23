@@ -1,5 +1,6 @@
 import { Context } from "hono";
 import type { Authentication } from "./middleware/authenticate";
+import type { CredentialPolicy } from "./keys";
 
 /**
  * Bindings are the environment variables that are set by the Cloudflare Worker.
@@ -25,6 +26,7 @@ export type Bindings = {
 export type Variables = {
   token: string;
   authentication: Authentication;
+  credentialPolicy: CredentialPolicy;
   restrictRedirects: boolean;
 };
 

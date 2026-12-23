@@ -1,6 +1,6 @@
 import { MiddlewareHandler } from "hono";
 import { AppContext } from "../bindings";
-import { readAuthConfig, resolveService, AuthMode, AuthConfig } from "../auth/config";
+import { readAuthConfig, resolveService, serviceHost, AuthMode, AuthConfig } from "../auth/config";
 import { attestAudience, callAppAttest } from "../auth/client";
 import { requestPayload } from "../auth/payload";
 
@@ -79,6 +79,13 @@ export default function authenticate(): MiddlewareHandler {
         auth.result === "build_not_allowed" ? 403 : 401;
       return context.json({ error: "Gateway authentication required", code: auth.result }, status);
     }
+    context.set("credentialPolicy", {
+      host: serviceHost(context.req.header("x-gateway-service-host")!),
+      proxy: context.req.header("x-gateway-service-proxy") ?? null,
+      service: auth.serviceId ? config.services[auth.serviceId] : undefined,
+      services: Object.values(config.services),
+      authorized: auth.result === "developer_key" || auth.result === "app_attest",
+    });
     return next();
   };
 }

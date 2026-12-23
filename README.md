@@ -24,7 +24,7 @@ compatibility. See [authentication setup and migration](./AUTHENTICATION.md).
 
 ### Reusing encrypted upstream keys
 
-Set `GATEWAY_KEY_ALIASES` to a JSON object mapping a host's normal API key binding name to an existing secret binding. For example, `{"REVERSE_DNS_WHOISXMLAPI_COM_API_KEY":"WWW_WHOISXMLAPI_COM_API_KEY"}` lets Reverse DNS use the existing WhoisXML key. Caller-supplied tokens and host-specific secrets take precedence. The production configuration includes aliases and enforced App Attest service registrations for NetUtils's 16 additional WhoisXML tools. See [authentication and shared upstream keys](AUTHENTICATION.md#shared-upstream-keys).
+Set `GATEWAY_KEY_ALIASES` to a JSON object mapping a host's normal API key binding name to an existing secret binding. For example, `{"REVERSE_DNS_WHOISXMLAPI_COM_API_KEY":"WWW_WHOISXMLAPI_COM_API_KEY"}` lets Reverse DNS use the existing WhoisXML key. Caller-supplied tokens and host-specific secrets take precedence. Aliases and their host-specific overrides require an authenticated, authorized service route; registered hosted credentials stay on their canonical service routes. The production configuration includes aliases and enforced App Attest service registrations for NetUtils's 16 additional WhoisXML tools. See [authentication and shared upstream keys](AUTHENTICATION.md#shared-upstream-keys).
 
 ### Example
 

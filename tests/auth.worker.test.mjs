@@ -130,7 +130,7 @@ test("service enforcement is determined by the destination while other services 
     assert.equal((await send(mf, request("/weather"))).status, 200);
     assert.equal((await send(mf, request("/ai/chat", { "x-gateway-service-host": "API.EXAMPLE.COM.:443" }))).status, 401);
     assert.equal((await send(mf, request("/ai%252Fchat"))).status, 400);
-    assert.equal((await send(mf, request("/air"))).status, 200);
+    assert.equal((await send(mf, request("/air"))).status, 401);
   });
 });
 
@@ -195,6 +195,40 @@ test("production NetUtils hosts use the shared WhoisXML secret and still require
       assert.equal(upstream.body, post ? body : "");
       assert.ok(!Object.keys(upstream.headers).some((header) => header.startsWith("x-gateway-")));
     }
+  });
+});
+
+test("aliased credentials require verified service authorization even in observation mode", async () => {
+  await withWorker(configured({
+    GATEWAY_KEY_ALIASES: '{"API_EXAMPLE_COM_API_KEY":"SHARED_API_KEY"}',
+    SHARED_API_KEY: "shared-fixture-key",
+  }), async (mf) => {
+    // The host-specific override installed by withWorker has the same policy as its alias.
+    assert.equal((await send(mf, request("/weather"))).status, 401);
+    assert.equal((await send(mf, request("/weather", {
+      "x-gateway-app-id": "one", "x-gateway-developer-key": "invalid",
+    }))).status, 401);
+    const response = await send(mf, request("/weather", {
+      "x-gateway-app-id": "one", "x-gateway-developer-key": developerKey,
+    }));
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).headers.authorization, "Bearer upstream-token");
+    const personal = await send(mf, request("/weather", { "x-gateway-service-token": "personal-fixture-key" }));
+    assert.equal(personal.status, 200);
+    assert.equal((await personal.json()).headers.authorization, "Bearer personal-fixture-key");
+  });
+});
+
+test("canonical registered hosts route credentials and requests consistently", async () => {
+  await withWorker(configured(), async (mf) => {
+    const response = await send(mf, request("/ai/chat", {
+      "x-gateway-service-host": "API.EXAMPLE.COM.:443",
+      "x-gateway-app-id": "one", "x-gateway-developer-key": developerKey,
+    }));
+    assert.equal(response.status, 200);
+    const upstream = await response.json();
+    assert.equal(new URL(upstream.url).host, "api.example.com");
+    assert.equal(upstream.headers.authorization, "Bearer upstream-token");
   });
 });
 
