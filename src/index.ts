@@ -8,13 +8,21 @@ import validate from "./middleware/validate";
 import cron from "./crons/cron";
 import authenticate from "./middleware/authenticate";
 import { authRoutes } from "./auth/routes";
+import { CACHE_ROUTE, netutilsCache } from "./netutils_cache";
 
 export const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
 app.use("*", analytics());
 app.route("/_gateway/auth", authRoutes);
+// The app checks this before making a free request. An older gateway must never
+// silently forward a cache-intended request to a paid provider.
+app.get("/_gateway/netutils-cache/v1", () => new Response(null, {
+  status: 204, headers: { "x-netutils-cache-protocol": "1", "Cache-Control": "no-store" },
+}));
 app.use("*", authenticate());
 app.use("*", validate());
+app.all(CACHE_ROUTE, netutilsCache);
+app.all("/_gateway/netutils-cache/*", (context) => context.json({ error: "Unsupported cache protocol" }, 400));
 
 app.all("*", async (context: AppContext) => {
   const clone = context.req.raw.clone();

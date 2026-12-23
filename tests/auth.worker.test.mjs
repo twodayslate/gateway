@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { build } from "esbuild";
 import { Miniflare, Log, LogLevel, convertV4MiniflareOptions } from "miniflare";
 import { encode } from "cbor2";
+import { registerCacheTests } from "./netutils-cache.worker.mjs";
 
 const helper = await build({
   stdin: { contents: 'export { requestPayload } from "./src/auth/payload";', resolveDir: process.cwd() },
@@ -28,7 +29,7 @@ const services = {
   weather: { host: "api.example.com", pathPrefix: "/weather" },
 };
 
-async function withWorker(bindings, run, bindService = true, fixtureTime) {
+async function withWorker(bindings, run, bindService = true, fixtureTime, outbound) {
   const { APP_ATTEST_APPS, APP_ATTEST_DEVELOPER_KEYS, ...gatewayBindings } = bindings;
   const mf = new Miniflare(convertV4MiniflareOptions({
     workers: [{
@@ -37,9 +38,9 @@ async function withWorker(bindings, run, bindService = true, fixtureTime) {
       d1Databases: { DB: "gateway-test" },
       serviceBindings: bindService ? { APP_ATTEST: "app-attest" } : {},
       bindings: { API_EXAMPLE_COM_API_KEY: "upstream-token", APP_ATTEST_AUDIENCE: "gateway", ...gatewayBindings },
-      outboundService: async (request) => new Response(JSON.stringify({
+      outboundService: outbound ?? (async (request) => new Response(JSON.stringify({
         url: request.url, headers: Object.fromEntries(request.headers), body: await request.text(),
-      }), { headers: { "Content-Type": "application/json" } }),
+      }), { headers: { "Content-Type": "application/json" } })),
     }, {
       name: "app-attest", script: (fixtureTime ? `Date.now = () => ${fixtureTime};\n` : "") + await readFile(".wrangler/test-build/app-attest.js", "utf8"), modules: true,
       compatibilityDate: "2026-12-01", compatibilityFlags: ["nodejs_compat"],
@@ -65,6 +66,8 @@ async function withWorker(bindings, run, bindService = true, fixtureTime) {
     await mf.dispose();
   }
 }
+
+registerCacheTests(withWorker, developerKey);
 
 const configured = (extra = {}) => ({
   GATEWAY_APPS: JSON.stringify(Object.fromEntries(Object.entries(apps).map(([id, app]) => [id, { services: app.services }]))),
