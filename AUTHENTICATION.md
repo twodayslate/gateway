@@ -116,6 +116,18 @@ the key remains registered. Attestation submissions are always verified,
 including in observation mode. Enrollment endpoints return 503 when the binding
 is unavailable.
 
+### Shared upstream keys
+
+`GATEWAY_KEY_ALIASES` maps host-derived environment binding names to an existing encrypted secret binding. For example:
+
+```json
+{"REVERSE_DNS_WHOISXMLAPI_COM_API_KEY":"WWW_WHOISXMLAPI_COM_API_KEY"}
+```
+
+The precedence is a caller-supplied service token, the host-specific secret, then the explicitly configured alias. Alias targets must be existing nonempty string bindings; aliases do not chain. A malformed alias configuration returns HTTP 503 for requests that need it. These server-side aliases never change app permissions or App Attest enforcement.
+
+The production configuration registers 16 additional WhoisXML Host tools for both `netutils` and `netutils-development` and maps their key bindings to the existing `WWW_WHOISXMLAPI_COM_API_KEY` secret. Per-host secrets can override that shared key when needed. WHOIS History and DNS History are excluded; NetUtils keeps saved lookup history locally with Time Machine.
+
 ## Client protocol
 
 Use `GatewayClient` from [AppServices](https://github.com/twodayslate/app-services-swift).
@@ -173,7 +185,7 @@ also omitted from stored analytics headers.
 Production is available at `https://gateway-service.app`. The checked-in
 configuration registers `chain_of_custody` for shared enrollment and keeps
 `GATEWAY_AUTH_MODE=observe` for unrelated services. `netutils` is permitted to use
-the seven enforced WhoisXML and Google Web Risk service hosts in
+the 23 enforced WhoisXML and Google Web Risk service hosts in
 `GATEWAY_SERVICES`, including WhoisXML product balances. Requests to those hosts
 require authentication regardless of the client-supplied service ID. Unsigned
 clients receive HTTP 401; older NetUtils clients must update.
@@ -188,7 +200,7 @@ builds through `NETUTILS_GATEWAY_DEVELOPER_KEY`. Device and release builds use
 across all data-feed tools. Other apps need their own scoped developer keys.
 
 Debug physical-device NetUtils builds use `netutils-development`, permitted to
-use the same seven services. Register it in `APP_ATTEST_APPS` with the same Apple
+use the same 23 services. Register it in `APP_ATTEST_APPS` with the same Apple
 App ID and audience, plus
 `authenticatorExtensions: {"allowedValidationCategories": [3]}`. It requires
 real App Attest with Apple's development-signing category, using the production

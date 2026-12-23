@@ -22,6 +22,10 @@ compatibility. See [authentication setup and migration](./AUTHENTICATION.md).
 | `x-gateway-service-type`        | Indicates whether the downstream service is `GATEWAY` or `DIRECT`. The default is `DIRECT`.                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `x-gateway-service-proxy`       | Required only when `x-gateway-service-type` is `GATEWAY`. The format can be anything, provided the environment has a secret named `{x-gateway-service-host}_API_KEY_{x-gateway-service-proxy}`. For example, if the GATEWAY is `CLOUDFLARE AI` and the service is `MISTRAL`, then `x-gateway-service-proxy` can be `MISTRAL`. Note that this proxy header will be used to resolve the Cloudflare secret in the environment by replacing all non-alphanumeric characters with an underscore (`_`). |
 
+### Reusing encrypted upstream keys
+
+Set `GATEWAY_KEY_ALIASES` to a JSON object mapping a host's normal API key binding name to an existing secret binding. For example, `{"REVERSE_DNS_WHOISXMLAPI_COM_API_KEY":"WWW_WHOISXMLAPI_COM_API_KEY"}` lets Reverse DNS use the existing WhoisXML key. Caller-supplied tokens and host-specific secrets take precedence. The production configuration includes aliases and enforced App Attest service registrations for NetUtils's 16 additional WhoisXML tools. See [authentication and shared upstream keys](AUTHENTICATION.md#shared-upstream-keys).
+
 ### Example
 
 * If you want to use [Bearer/token authentication](https://swagger.io/docs/specification/authentication/bearer-authentication/) then you will need to set the following headers appropriately:

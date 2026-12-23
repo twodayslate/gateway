@@ -13,6 +13,7 @@ export type Bindings = {
   GATEWAY_AUTH_MODE?: string;
   GATEWAY_APPS?: string;
   GATEWAY_SERVICES?: string;
+  GATEWAY_KEY_ALIASES?: string;
   APP_ATTEST?: Fetcher;
   APP_ATTEST_AUDIENCE?: string;
 };
