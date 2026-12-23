@@ -45,7 +45,8 @@ migrations_dir = "migrations"
 [env.production.vars]
 APP_ATTEST_AUDIENCE = "gateway"
 GATEWAY_AUTH_MODE = "observe"
-GATEWAY_APPS = '{"chain_of_custody":{"services":[]}}'
+GATEWAY_APPS = '{"chain_of_custody":{"services":[]},"netutils":{"services":["whoisxml","whoisxml-balance","whoisxml-reputation","whoisxml-contacts","whoisxml-geolocation","whoisxml-categorization","google-web-risk"]},"netutils-development":{"services":["whoisxml","whoisxml-balance","whoisxml-reputation","whoisxml-contacts","whoisxml-geolocation","whoisxml-categorization","google-web-risk"]}}'
+GATEWAY_SERVICES = '{"whoisxml":{"host":"www.whoisxmlapi.com","authMode":"enforce"},"whoisxml-balance":{"host":"user.whoisxmlapi.com","authMode":"enforce"},"whoisxml-reputation":{"host":"domain-reputation.whoisxmlapi.com","authMode":"enforce"},"whoisxml-contacts":{"host":"website-contacts.whoisxmlapi.com","authMode":"enforce"},"whoisxml-geolocation":{"host":"ip-geolocation.whoisxmlapi.com","authMode":"enforce"},"whoisxml-categorization":{"host":"website-categorization.whoisxmlapi.com","authMode":"enforce"},"google-web-risk":{"host":"webrisk.googleapis.com","authMode":"enforce"}}'
 DELETE_OLD_DATA_BEFORE = "-3 months" # Standard SQL format
 DELETE_OLD_DATA_CRON = "0 0 * * SUN" # check crons under env.production.triggers section
 
