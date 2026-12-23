@@ -130,7 +130,7 @@ test("service enforcement is determined by the destination while other services 
     assert.equal((await send(mf, request("/weather"))).status, 200);
     assert.equal((await send(mf, request("/ai/chat", { "x-gateway-service-host": "API.EXAMPLE.COM.:443" }))).status, 401);
     assert.equal((await send(mf, request("/ai%252Fchat"))).status, 400);
-    assert.equal((await send(mf, request("/air"))).status, 200);
+    assert.equal((await send(mf, request("/air"))).status, 401);
   });
 });
 
@@ -152,6 +152,83 @@ test("global enforcement cannot be weakened by a service observation policy and 
   await withWorker(configured({ GATEWAY_AUTH_MODE: "enforce" }), async (mf) => {
     assert.equal((await send(mf, request("/weather"))).status, 401);
     assert.equal((await send(mf, request("/unregistered", { "x-gateway-app-id": "one", "x-gateway-developer-key": developerKey }))).status, 401);
+  });
+});
+
+test("production NetUtils hosts use the shared WhoisXML secret and still require app authentication", async () => {
+  const config = await readFile("wrangler.toml", "utf8");
+  const values = Object.fromEntries(["GATEWAY_APPS", "GATEWAY_SERVICES", "GATEWAY_KEY_ALIASES"].map((name) => [
+    name, config.match(new RegExp(`^${name} = '(.*)'$`, "m"))[1],
+  ]));
+  const aliases = JSON.parse(values.GATEWAY_KEY_ALIASES);
+  const configuredServices = JSON.parse(values.GATEWAY_SERVICES);
+  const configuredApps = JSON.parse(values.GATEWAY_APPS);
+  assert.equal(Object.keys(aliases).length, 16);
+  assert.deepEqual(configuredApps.netutils.services, configuredApps["netutils-development"].services);
+  await withWorker({
+    ...values, WWW_WHOISXMLAPI_COM_API_KEY: "shared-whoisxml-fixture",
+    APP_ATTEST_APPS: JSON.stringify({ netutils: { appleAppIds: ["C6L3992RFB.com.twodayslate.ec3730"], audiences: ["gateway"] } }),
+    APP_ATTEST_DEVELOPER_KEYS: JSON.stringify({ netutils: [developerKey] }),
+  }, async (mf) => {
+    for (const [id, service] of Object.entries(configuredServices)) {
+      const key = `${service.host.replace(/[^a-zA-Z0-9]/g, "_")}_API_KEY`.toUpperCase();
+      if (!Object.hasOwn(aliases, key)) continue;
+      assert.equal(aliases[key], "WWW_WHOISXMLAPI_COM_API_KEY");
+      assert.equal(service.authMode, "enforce");
+      assert.ok(configuredApps.netutils.services.includes(id));
+      const headers = {
+        "x-gateway-service-host": service.host,
+        "x-gateway-service-auth-type": "QUERY", "x-gateway-service-auth-key": "apiKey",
+        "content-type": "application/json",
+      };
+      const body = '{"terms":[{"field":"domain","term":"example.com"}]}';
+      const post = ["reverse-dns", "reverse-whois", "domains-subdomains-discovery"].some((host) => service.host.startsWith(host + "."));
+      const url = "https://gateway.example/api/v1?domainName=example.com";
+      assert.equal((await mf.dispatchFetch(url, { headers })).status, 401);
+      const response = await mf.dispatchFetch(url, {
+        method: post ? "POST" : "GET", ...(post ? { body } : {}),
+        headers: { ...headers, "x-gateway-app-id": "netutils", "x-gateway-developer-key": developerKey },
+      });
+      assert.equal(response.status, 200, service.host);
+      const upstream = await response.json();
+      assert.equal(new URL(upstream.url).searchParams.get("apiKey"), "shared-whoisxml-fixture");
+      assert.equal(upstream.body, post ? body : "");
+      assert.ok(!Object.keys(upstream.headers).some((header) => header.startsWith("x-gateway-")));
+    }
+  });
+});
+
+test("aliased credentials require verified service authorization even in observation mode", async () => {
+  await withWorker(configured({
+    GATEWAY_KEY_ALIASES: '{"API_EXAMPLE_COM_API_KEY":"SHARED_API_KEY"}',
+    SHARED_API_KEY: "shared-fixture-key",
+  }), async (mf) => {
+    // The host-specific override installed by withWorker has the same policy as its alias.
+    assert.equal((await send(mf, request("/weather"))).status, 401);
+    assert.equal((await send(mf, request("/weather", {
+      "x-gateway-app-id": "one", "x-gateway-developer-key": "invalid",
+    }))).status, 401);
+    const response = await send(mf, request("/weather", {
+      "x-gateway-app-id": "one", "x-gateway-developer-key": developerKey,
+    }));
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).headers.authorization, "Bearer upstream-token");
+    const personal = await send(mf, request("/weather", { "x-gateway-service-token": "personal-fixture-key" }));
+    assert.equal(personal.status, 200);
+    assert.equal((await personal.json()).headers.authorization, "Bearer personal-fixture-key");
+  });
+});
+
+test("canonical registered hosts route credentials and requests consistently", async () => {
+  await withWorker(configured(), async (mf) => {
+    const response = await send(mf, request("/ai/chat", {
+      "x-gateway-service-host": "API.EXAMPLE.COM.:443",
+      "x-gateway-app-id": "one", "x-gateway-developer-key": developerKey,
+    }));
+    assert.equal(response.status, 200);
+    const upstream = await response.json();
+    assert.equal(new URL(upstream.url).host, "api.example.com");
+    assert.equal(upstream.headers.authorization, "Bearer upstream-token");
   });
 });
 

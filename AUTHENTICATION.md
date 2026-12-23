@@ -10,7 +10,8 @@ one enrollment and serialize their signed requests. See
 [shared Swift identity](https://github.com/twodayslate/app-services-swift/blob/main/docs/app-attest.md).
 
 Existing clients continue to work by default. Missing or invalid credentials are
-recorded in analytics and allowed in `observe` mode. Enable enforcement per
+recorded in analytics and allowed in `observe` mode, subject to the hosted-key
+route restrictions below. Enable enforcement per
 service as apps migrate, or globally after all apps have migrated.
 
 ## Shared service
@@ -109,12 +110,27 @@ Redirects are returned without following them whenever any enforcement is
 configured, so authorization does not silently move to another destination.
 
 Malformed gateway configuration returns 503. Shared-service errors are recorded
-as `verification_unavailable`; observation traffic continues, while enforced
+as `verification_unavailable`; observation traffic that does not need an alias
+continues, while enforced
 traffic returns 503. Missing or invalid authentication on enforced routes
 returns 401. Verified build-policy denials return 403 `build_not_allowed`, while
 the key remains registered. Attestation submissions are always verified,
 including in observation mode. Enrollment endpoints return 503 when the binding
 is unavailable.
+
+### Shared upstream keys
+
+`GATEWAY_KEY_ALIASES` maps host-derived environment binding names to an existing encrypted secret binding. For example:
+
+```json
+{"REVERSE_DNS_WHOISXMLAPI_COM_API_KEY":"WWW_WHOISXMLAPI_COM_API_KEY"}
+```
+
+The precedence is a caller-supplied service token, the host-specific secret, then the explicitly configured alias. Alias targets must be existing nonempty string bindings; aliases do not chain. A malformed alias configuration returns HTTP 503 for hosted-key requests.
+
+Credential lookup and upstream forwarding use the same canonical host established by authentication. Credentials associated with registered hosts require a matching registered service route. An alias, including a host-specific secret that overrides it, additionally requires a verified app identity with permission for that service, even in observation mode. Requests that fail this credential policy return HTTP 401 with `code: service_not_authorized` before a hosted credential is read. Caller-supplied keys and direct keys for unrelated observation-mode services retain their existing behavior.
+
+The production configuration registers 16 additional WhoisXML Host tools for both `netutils` and `netutils-development` and maps their key bindings to the existing `WWW_WHOISXMLAPI_COM_API_KEY` secret. Per-host secrets can override that shared key when needed. WHOIS History and DNS History are excluded; NetUtils keeps saved lookup history locally with Time Machine.
 
 ## Client protocol
 
@@ -173,7 +189,7 @@ also omitted from stored analytics headers.
 Production is available at `https://gateway-service.app`. The checked-in
 configuration registers `chain_of_custody` for shared enrollment and keeps
 `GATEWAY_AUTH_MODE=observe` for unrelated services. `netutils` is permitted to use
-the seven enforced WhoisXML and Google Web Risk service hosts in
+the 23 enforced WhoisXML and Google Web Risk service hosts in
 `GATEWAY_SERVICES`, including WhoisXML product balances. Requests to those hosts
 require authentication regardless of the client-supplied service ID. Unsigned
 clients receive HTTP 401; older NetUtils clients must update.
@@ -188,7 +204,7 @@ builds through `NETUTILS_GATEWAY_DEVELOPER_KEY`. Device and release builds use
 across all data-feed tools. Other apps need their own scoped developer keys.
 
 Debug physical-device NetUtils builds use `netutils-development`, permitted to
-use the same seven services. Register it in `APP_ATTEST_APPS` with the same Apple
+use the same 23 services. Register it in `APP_ATTEST_APPS` with the same Apple
 App ID and audience, plus
 `authenticatorExtensions: {"allowedValidationCategories": [3]}`. It requires
 real App Attest with Apple's development-signing category, using the production
