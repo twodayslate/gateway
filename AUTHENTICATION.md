@@ -172,10 +172,30 @@ also omitted from stored analytics headers.
 
 Production is available at `https://gateway-service.app`. The checked-in
 configuration registers `chain_of_custody` for shared enrollment and keeps
-`GATEWAY_AUTH_MODE=observe`. Its empty service permission list grants no
-authenticated upstream access; configure `GATEWAY_SERVICES` and add the app's
-intended services before enabling enforcement. Existing clients continue through
-the observation rollout.
+`GATEWAY_AUTH_MODE=observe` for unrelated services. `netutils` is permitted to use
+the seven enforced WhoisXML and Google Web Risk service hosts in
+`GATEWAY_SERVICES`, including WhoisXML product balances. Requests to those hosts
+require authentication regardless of the client-supplied service ID. Unsigned
+clients receive HTTP 401; older NetUtils clients must update.
+
+Register `netutils` in the shared Worker's `APP_ATTEST_APPS` with
+`appleAppIds: ["C6L3992RFB.com.twodayslate.ec3730"]` and `audiences: ["gateway"]`.
+Production development-environment attestations remain disabled. An app-scoped
+NetUtils simulator credential is stored in the shared Worker's encrypted
+`APP_ATTEST_DEVELOPER_KEYS` secret. The app accepts it only in Debug simulator
+builds through `NETUTILS_GATEWAY_DEVELOPER_KEY`. Device and release builds use
+`GatewayClient` with `.appAttest` and `failurePolicy: .fail`, sharing enrollment
+across all data-feed tools. Other apps need their own scoped developer keys.
+
+Debug physical-device NetUtils builds use `netutils-development`, permitted to
+use the same seven services. Register it in `APP_ATTEST_APPS` with the same Apple
+App ID and audience, plus
+`authenticatorExtensions: {"allowedValidationCategories": [3]}`. It requires
+real App Attest with Apple's development-signing category, using the production
+attestation environment. The `netutils` production build policy is unchanged;
+development signatures are not accepted under that logical app ID when the
+validation category is present. No developer key is registered for the device
+development identity.
 
 The `Deploy` GitHub Actions workflow tests and lints pushes to `main`, applies
 D1 migrations, and deploys with the repository's locked Wrangler version. It
