@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { registerCacheLifecycleTests } from "./cache-fill-lifecycle.worker.mjs";
 
 const TTL = 7 * 24 * 60 * 60;
 
@@ -21,6 +22,8 @@ export function registerCacheTests(withWorker, developerKey) {
       ...(ttl === null ? {} : { "x-gateway-cache-ttl": ttl }), ...headers,
     },
   });
+
+  registerCacheLifecycleTests(fixture, developerKey, TTL);
 
   test("a cache miss runs the lookup and saves the result for later callers", async () => {
     let requests = 0;
