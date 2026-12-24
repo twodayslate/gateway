@@ -8,15 +8,26 @@ import validate from "./middleware/validate";
 import cron from "./crons/cron";
 import authenticate from "./middleware/authenticate";
 import { authRoutes } from "./auth/routes";
+import { CacheRequestError, cachedResponse, cacheTTL } from "./request_cache";
 
 export const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
 app.use("*", analytics());
 app.route("/_gateway/auth", authRoutes);
+// Clients that require caching can check support before sending a proxy request.
+app.get("/_gateway/cache", () => new Response(null, {
+  status: 204, headers: { "x-gateway-cache-version": "1", "Cache-Control": "no-store" },
+}));
 app.use("*", authenticate());
 app.use("*", validate());
 
 app.all("*", async (context: AppContext) => {
+  let ttl: number | undefined;
+  try { ttl = cacheTTL(context.req.raw.headers.get("x-gateway-cache-ttl")); }
+  catch (error) {
+    if (error instanceof CacheRequestError) return context.json({ error: error.message }, 400);
+    throw error;
+  }
   const clone = context.req.raw.clone();
   const url = new URL(clone.url);
   const token = context.get("token");
@@ -48,8 +59,14 @@ app.all("*", async (context: AppContext) => {
       return context.json(<TError>{ error: "x-gateway-service-auth-type should be either of HEADER or QUERY" });
   }
 
-  // Make the request to the designated service
-  // Select the Worker overload when Node crypto's types also declare global fetch.
+  if (ttl !== undefined) {
+    return cachedResponse(context, new Request(url, {
+      method: clone.method, body: clone.body, headers,
+      redirect: context.get("restrictRedirects") ? "manual" : "follow",
+    }), ttl);
+  }
+
+  // Requests without the header retain the ordinary live proxy behavior.
   const response = await (fetch as typeof self.fetch)(url, {
     method: clone.method,
     body: clone.body,
