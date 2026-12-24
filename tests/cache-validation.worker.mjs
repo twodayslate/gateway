@@ -17,6 +17,22 @@ export function registerCacheValidationTests(withWorker, developerKey) {
     "x-gateway-service-host": "api.example.com", "x-gateway-service-auth-type": "QUERY", "x-gateway-service-auth-key": "apiKey",
     "x-gateway-cache-ttl": ttl, ...headers,
   } });
+  const deleteReviewedSnapshot = async (db, snapshot) => {
+    const documentation = await readFile("CACHING.md", "utf8");
+    const parameters = {
+      "'REVIEWED_ERROR_KEY'": snapshot.cache_key,
+      REVIEWED_FETCHED_AT: snapshot.fetched_at,
+      REVIEWED_EXPIRES_AT: snapshot.expires_at,
+      "X'REVIEWED_RESPONSE_BODY_HEX'": new Uint8Array(Buffer.from(snapshot.response_body_hex, "hex")),
+    };
+    const bindings = [];
+    const sql = documentation.match(/```sql\n(DELETE FROM gateway_cache\b[\s\S]*?)\n```/)[1]
+      .replace(/'REVIEWED_ERROR_KEY'|REVIEWED_FETCHED_AT|REVIEWED_EXPIRES_AT|X'REVIEWED_RESPONSE_BODY_HEX'/g, (placeholder) => {
+        bindings.push(parameters[placeholder]);
+        return "?";
+      });
+    return db.prepare(sql).bind(...bindings).run();
+  };
 
   test("HTTP-200 error envelopes are not cached; a recovered provider is retried and its empty result is shared", async () => {
     let requests = 0;
@@ -149,7 +165,7 @@ export function registerCacheValidationTests(withWorker, developerKey) {
     assert.equal(services["whoisxml-website-screenshot"].cacheValidation.decodedPrefix, "iVBORw0KGgo=");
   });
 
-  test("rollout inspection identifies complete error snapshots and preserves valid data and active fills", async () => {
+  test("rollout cleanup preserves valid snapshots and fills changed since inspection, including same-second refreshes", async () => {
     await fixture({ format: "json", rejectJsonFields: fields }, async (_mf, db) => {
       const now = Math.floor(Date.now() / 1000);
       for (const [key, body, lease] of [
@@ -157,6 +173,8 @@ export function registerCacheValidationTests(withWorker, developerKey) {
         ["valid", '{"valid":true}', 0], ["false", '{"error":false}', 0],
         ["null", '{"error":null}', 0], ["binary", "not JSON", 0],
         ["active", '{"error":"temporary"}', now + 120],
+        ["refreshed", '{"error":"temporary"}', 0],
+        ["claimed", '{"error":"temporary"}', 0],
       ]) {
         const bytes = new TextEncoder().encode(body);
         await db.prepare("INSERT INTO gateway_cache (cache_key, fetched_at, expires_at, body_size, fill_expires_at) VALUES (?, ?, ?, ?, ?)")
@@ -167,12 +185,50 @@ export function registerCacheValidationTests(withWorker, developerKey) {
       await db.prepare("UPDATE gateway_cache SET body_size = body_size + 10 WHERE cache_key = 'null'").run();
       const inspection = await readFile("scripts/inspect-cache-errors.sql", "utf8");
       const result = await db.prepare(inspection).all();
-      assert.deepEqual(result.results.map((row) => row.cache_key), ["error"]);
+      assert.deepEqual(result.results.map((row) => row.cache_key).sort(), ["claimed", "error", "refreshed"]);
+      const refreshed = new TextEncoder().encode('{"valid":true}');
+      // Keep both timestamps identical to those inspected: timestamps alone
+      // cannot distinguish multiple responses committed in the same second.
+      await db.batch([
+        db.prepare("UPDATE gateway_cache SET body_size = ? WHERE cache_key = 'refreshed'").bind(refreshed.length),
+        db.prepare("UPDATE gateway_cache_chunks SET body = ? WHERE cache_key = 'refreshed'").bind(refreshed),
+        db.prepare("UPDATE gateway_cache SET fill_token = 'new-owner', fill_expires_at = ? WHERE cache_key = 'claimed'").bind(now + 120),
+      ]);
       for (const row of result.results) {
-        await db.prepare("DELETE FROM gateway_cache WHERE cache_key = ? AND fill_expires_at <= unixepoch()").bind(row.cache_key).run();
+        await deleteReviewedSnapshot(db, row);
       }
-      assert.equal((await db.prepare("SELECT COUNT(*) AS count FROM gateway_cache").first()).count, 5);
+      assert.equal((await db.prepare("SELECT COUNT(*) AS count FROM gateway_cache").first()).count, 7);
       assert.equal((await db.prepare("SELECT COUNT(*) AS count FROM gateway_cache_chunks WHERE cache_key = 'error'").first()).count, 0);
+      assert.equal((await db.prepare("SELECT CAST(body AS TEXT) AS body FROM gateway_cache_chunks WHERE cache_key = 'refreshed'").first()).body, '{"valid":true}');
+      assert.equal((await db.prepare("SELECT fill_token FROM gateway_cache WHERE cache_key = 'claimed'").first()).fill_token, "new-owner");
     });
+  });
+
+  test("cleanup after a normal refresh retains the successful snapshot without another upstream lookup", async () => {
+    let requests = 0;
+    await fixture({ format: "json", rejectJsonFields: fields }, async (mf, db) => {
+      const initial = await send(mf);
+      assert.equal(initial.status, 200);
+      const key = initial.headers.get("x-gateway-cache-key");
+      assert.deepEqual(await initial.json(), { version: 1 });
+
+      // Emulate an expired HTTP-200 error saved by a pre-validation gateway.
+      const error = new TextEncoder().encode('{"error":"temporary"}');
+      await db.batch([
+        db.prepare("UPDATE gateway_cache SET fetched_at = unixepoch() - 604860, expires_at = unixepoch() - 60, body_size = ? WHERE cache_key = ?").bind(error.length, key),
+        db.prepare("UPDATE gateway_cache_chunks SET body = ? WHERE cache_key = ? AND part = 0").bind(error, key),
+      ]);
+      const inspection = await db.prepare(await readFile("scripts/inspect-cache-errors.sql", "utf8")).all();
+      assert.equal(inspection.results.length, 1);
+      const inspected = inspection.results[0];
+      assert.equal(inspected.cache_key, key);
+
+      assert.deepEqual(await (await send(mf)).json(), { version: 2 });
+      await deleteReviewedSnapshot(db, inspected);
+      const next = await send(mf);
+      assert.equal(next.status, 200);
+      assert.deepEqual(await next.json(), { version: 2 });
+      assert.equal(requests, 2);
+    }, async () => Response.json({ version: ++requests }));
   });
 }

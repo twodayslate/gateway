@@ -72,11 +72,25 @@ This change preserves existing keys and fresh snapshots; it does not automatical
 npx wrangler d1 execute DB --remote --env production --file scripts/inspect-cache-errors.sql
 ```
 
-This is a read-only query for complete single-chunk responses. Review its returned keys and bodies before deleting individual error entries. Larger responses require reconstructing all chunks for separate inspection; never classify a partial body as a complete error. For each reviewed error key, delete only its inactive metadata row (foreign-key cascade removes its chunks):
+This is a read-only query for complete single-chunk responses. Review its returned keys and bodies before deleting individual error entries. Larger responses require reconstructing all chunks for separate inspection; never classify a partial body as a complete error. For each reviewed error, replace the key, integer timestamps, and body-hex placeholders below with values from the same inspected row. The atomic deletion requires an inactive fill and matches both timestamps and the complete response bytes (foreign-key cascade removes its chunks):
 
 ```sql
-DELETE FROM gateway_cache WHERE cache_key = 'REVIEWED_ERROR_KEY' AND fill_expires_at <= unixepoch();
+DELETE FROM gateway_cache
+WHERE cache_key = 'REVIEWED_ERROR_KEY'
+  AND fetched_at = REVIEWED_FETCHED_AT
+  AND expires_at = REVIEWED_EXPIRES_AT
+  AND fill_expires_at <= unixepoch()
+  AND EXISTS (
+    SELECT 1
+    FROM gateway_cache_chunks AS chunk
+    WHERE chunk.cache_key = gateway_cache.cache_key
+      AND chunk.part = 0
+      AND length(chunk.body) = gateway_cache.body_size
+      AND chunk.body = X'REVIEWED_RESPONSE_BODY_HEX'
+  );
 ```
+
+Matching the body also protects refreshes completed within the same timestamp second. If a request replaces the inspected response or starts a fill before deletion, nothing is deleted; inspect again rather than removing these guards.
 
 Do not clear valid snapshots or change request identities to force a refill. No cleanup or remote deployment is performed by the test suite.
 
