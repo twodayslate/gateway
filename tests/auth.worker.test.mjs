@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { build } from "esbuild";
 import { Miniflare, Log, LogLevel, convertV4MiniflareOptions } from "miniflare";
 import { encode } from "cbor2";
-import { registerCacheTests } from "./netutils-cache.worker.mjs";
+import { registerCacheTests } from "./request-cache.worker.mjs";
 
 const helper = await build({
   stdin: { contents: 'export { requestPayload } from "./src/auth/payload";', resolveDir: process.cwd() },

@@ -1,0 +1,53 @@
+# Request caching
+
+Add `x-gateway-cache-ttl` to a normal proxy request to opt into server-side response caching. The value is the cache lifetime in seconds; `604800` requests seven days. Supported values are integers from 1 through 2592000 (30 days). Omitting the header keeps the ordinary live proxy behavior. Invalid values and unsupported methods fail before upstream dispatch.
+
+For example, retain the usual gateway authentication and service headers, URL, and request body, and add:
+
+```http
+GET /v1/lookup?domain=example.com HTTP/1.1
+x-gateway-service-host: api.example.com
+x-gateway-service-auth-type: QUERY
+x-gateway-service-auth-key: apiKey
+x-gateway-cache-ttl: 604800
+```
+
+Caching supports GET, HEAD, and POST. Opt into POST caching only for operations whose responses may safely be reused. Normal gateway app verification and service authorization still run on every request, including cache hits. The gateway does not have application allowlists, pricing rules, provider-specific request builders, or provider-specific response parsers.
+
+## Cache identity and freshness
+
+The cache identity includes the app and service scope, upstream URL, method, body, forwarded application headers, effective upstream credentials, redirect policy, and requested TTL. Credentials contribute to a SHA-256 fingerprint and are not stored as plaintext cache keys. Different personal keys, cookies, app scopes, bodies, query parameters, or TTLs have separate entries.
+
+Hop-by-hop headers and edge ingress metadata such as client IP and request tracing IDs are removed from both the cached upstream request and its fingerprint. Application headers, including User-Agent, Accept, Accept-Language, Authorization, and Cookie, remain part of the identity. Clients seeking shared snapshots should send stable application headers and deterministic request parameters. Requests with a different meaning must have different application inputs.
+
+D1 stores one shared snapshot per request identity across installations and Worker regions. A single atomic claim permits at most one upstream attempt per identity/TTL window. A cache miss or expired snapshot can perform that bounded refill; the caller receives only the committed snapshot. Concurrent requests may receive HTTP 503 while the first fill is running and can retry to read the completed snapshot.
+
+Each returned snapshot has these headers:
+
+| Header | Value |
+| --- | --- |
+| `x-gateway-cache-status` | `HIT`, including the first request after a committed refill |
+| `x-gateway-cache-key` | Opaque request fingerprint |
+| `x-gateway-cache-fetched-at` | Unix timestamp in seconds |
+| `x-gateway-cache-expires-at` | Unix timestamp in seconds; fetched time plus requested TTL |
+
+Responses use `Cache-Control: no-store` so downstream caches do not extend the gateway TTL. The original successful status, body, and application response headers are preserved. Cookies, hop-by-hop headers, and upstream-supplied gateway metadata are not replayed.
+
+## Failures and limits
+
+Failed or interrupted fills consume the requested TTL window's attempt budget, preventing repeated upstream work in response to repeated cache requests. Fill claims have a minimum 120-second lease so a short TTL cannot start another fill during the 90-second upstream timeout. Successful fills expire exactly the requested number of seconds after completion. Storage outages fail without falling through to the live proxy. Expired snapshots are not served. An administrator may reset a specific entry's `next_attempt_at` after investigating a failure; this explicitly authorizes another upstream attempt.
+
+Only HTTP 2xx responses are stored. Streaming event responses are unsupported. Request bodies are limited to 1 MiB and response bodies to 8 MiB. Binary responses are supported; bodies use transactional 512 KiB D1 chunks. Applications remain responsible for interpreting successful response bodies, including provider-specific error envelopes returned with HTTP 200.
+
+## Required-cache clients and release order
+
+Clients that must not dispatch a live request through an older gateway can check `GET /_gateway/cache` first. It returns HTTP 204 with `x-gateway-cache-version: 1` and does no upstream work. The normal proxy request still determines caching solely through `x-gateway-cache-ttl`.
+
+Apply the migration and deploy the Worker before releasing a client that requires caching:
+
+```sh
+npx wrangler d1 migrations apply DB --remote --env production
+npx wrangler deploy --env production
+```
+
+Caching uses the existing D1 binding and service credentials. Scheduled maintenance removes expired snapshots and their chunks only after their refill-attempt windows have elapsed; analytics retention does not control cache freshness. Validation: `npm run typecheck`, `npm test -- --runInBand`, and `npm run test:worker`. Worker tests use fixture services and isolated D1 databases without live provider calls.
