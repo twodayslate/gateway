@@ -19,6 +19,33 @@ function deferred() {
 }
 
 export function registerCacheLifecycleTests(fixture, developerKey, ttl) {
+  test("server validation changes apply only to new fills and preserve the existing cache identity", async () => {
+    await fixture(async (_mf, db) => {
+      let requests = 0;
+      const policy = { service: { cacheValidation: { format: "json", rejectJsonFields: ["error"] } } };
+      setUpstream(async () => { requests++; return Response.json({ valid: true }); });
+      const context = {
+        env: { DB: db },
+        get: (name) => name === "authentication" ? { appId: "one", serviceId: "lookup" } : policy,
+        executionCtx: { waitUntil() {} },
+        json: (value, status, headers) => Response.json(value, { status, headers }),
+      };
+      const request = () => new Request("https://api.example.com/lookup?key=upstream-token");
+      const first = await cachedResponse(context, request(), ttl);
+      assert.equal(first.status, 200);
+      policy.service.cacheValidation.rejectJsonFields = ["valid"];
+      const hit = await cachedResponse(context, request(), ttl);
+      assert.equal(hit.status, 200);
+      assert.equal(hit.headers.get("x-gateway-cache-key"), first.headers.get("x-gateway-cache-key"));
+      assert.deepEqual(await hit.json(), { valid: true });
+      assert.equal(requests, 1);
+      await db.prepare("UPDATE gateway_cache SET expires_at = 0").run();
+      assert.equal((await cachedResponse(context, request(), ttl)).status, 503);
+      assert.equal(requests, 2);
+      assert.equal((await db.prepare("SELECT fill_token FROM gateway_cache").first()).fill_token, null);
+    });
+  });
+
   test("a snapshot expiring during a database read is refreshed at the expiry boundary", async () => {
     for (const elapsed of [999, 1000, 1001]) {
       let now = Math.floor(Date.now() / 1000) * 1000;

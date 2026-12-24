@@ -1,4 +1,5 @@
 import { Bindings } from "../bindings";
+import { CacheValidation, readCacheValidation } from "../cache_validation";
 
 export type AuthMode = "observe" | "enforce";
 
@@ -10,6 +11,7 @@ export interface GatewayService {
   host: string;
   pathPrefix?: string;
   authMode?: AuthMode;
+  cacheValidation?: CacheValidation;
 }
 
 export interface AuthConfig {
@@ -50,6 +52,7 @@ export function readAuthConfig(env: Bindings): AuthConfig {
   for (const [id, service] of Object.entries(services)) {
     if (!id || !object(service) || typeof service.host !== "string") throw new Error("Invalid gateway service");
     service.host = serviceHost(service.host);
+    service.cacheValidation = readCacheValidation(service.cacheValidation);
     if (service.authMode !== undefined && service.authMode !== "observe" && service.authMode !== "enforce") {
       throw new Error("Invalid service authMode");
     }

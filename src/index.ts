@@ -16,7 +16,7 @@ app.use("*", analytics());
 app.route("/_gateway/auth", authRoutes);
 // Clients that require caching can check support before sending a proxy request.
 app.get("/_gateway/cache", () => new Response(null, {
-  status: 204, headers: { "x-gateway-cache-version": "1", "Cache-Control": "no-store" },
+  status: 204, headers: { "x-gateway-cache-version": "2", "Cache-Control": "no-store" },
 }));
 app.use("*", authenticate());
 app.use("*", validate());

@@ -30,7 +30,7 @@ export function registerCacheTests(withWorker, developerKey) {
     await fixture(async (mf, db) => {
       const capability = await mf.dispatchFetch("https://gateway.example/_gateway/cache");
       assert.equal(capability.status, 204);
-      assert.equal(capability.headers.get("x-gateway-cache-version"), "1");
+      assert.equal(capability.headers.get("x-gateway-cache-version"), "2");
       assert.equal((await db.prepare("SELECT COUNT(*) AS count FROM gateway_cache").first()).count, 0);
       for (let index = 0; index < 3; index++) {
         const response = await send(mf, { headers: { "x-gateway-identifier-for-vendor": `installation-${index}` } });
