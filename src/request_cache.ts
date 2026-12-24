@@ -1,4 +1,5 @@
 import { AppContext } from "./bindings";
+import { CacheValidation, validateCacheBody } from "./cache_validation";
 
 export const MAX_CACHE_TTL = 30 * 24 * 60 * 60;
 const CHUNK_SIZE = 512 * 1024;
@@ -101,7 +102,7 @@ async function storedResponse(db: D1Database, key: string, now: number): Promise
   return new Response([204, 205].includes(snapshot.status) ? null : body, { status: snapshot.status, headers });
 }
 
-async function fillCache(db: D1Database, key: string, token: string, request: Request, ttl: number): Promise<void> {
+async function fillCache(db: D1Database, key: string, token: string, request: Request, ttl: number, validation: CacheValidation | undefined): Promise<void> {
   try {
     const response = await (fetch as typeof self.fetch)(request);
     if (!response.ok || response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() === "text/event-stream") {
@@ -109,6 +110,7 @@ async function fillCache(db: D1Database, key: string, token: string, request: Re
       throw new Error("Response is not cacheable");
     }
     const body = await readBody(response.body, MAX_BODY_SIZE);
+    if (request.method !== "HEAD" && ![204, 205].includes(response.status)) validateCacheBody(body, validation);
     const headers = new Headers(response.headers);
     for (const header of [...transportHeaders, "set-cookie"]) headers.delete(header);
     for (const [header] of headers) if (header.startsWith("x-gateway-")) headers.delete(header);
@@ -160,7 +162,9 @@ export async function cachedResponse(context: AppContext, upstream: Request, ttl
       WHERE gateway_cache.fill_expires_at <= ? AND (gateway_cache.expires_at IS NULL OR gateway_cache.expires_at <= ?)`)
       .bind(key, token, claimedAt + FILL_LEASE_SECONDS, claimedAt, claimedAt).run();
     if (claim.meta.changes) {
-      const fill = fillCache(db, key, token, request, ttl);
+      // Fresh hits above are never revalidated. Rules are trusted service config,
+      // not client-selectable inputs or part of the request's cache identity.
+      const fill = fillCache(db, key, token, request, ttl, context.get("credentialPolicy")?.service?.cacheValidation);
       // Give a disconnected caller's fill the platform's background grace
       // period. If it is interrupted, its lease expires in at most two minutes.
       context.executionCtx.waitUntil(fill.catch(() => {}));

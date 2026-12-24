@@ -41,11 +41,62 @@ The requested TTL applies only to successfully saved responses. Upstream HTTP er
 
 The in-progress lease lasts 120 seconds, independently of the requested TTL, with a 90-second upstream timeout. A fill's entire lookup, body read, cache commit, and lease release are registered with `waitUntil`. Cloudflare allows this background work up to 30 seconds after its caller disconnects; a longer fill can still be interrupted. If the invocation is interrupted or storage prevents lease release, a later request can recover once this short lease expires. Each owner has a unique token; a late completion cannot overwrite a replacement fill or release its lease. Successful fills expire exactly the requested number of seconds after completion.
 
-Only HTTP 2xx responses are stored. Streaming event responses are unsupported. Request bodies are limited to 1 MiB and response bodies to 8 MiB. Binary responses are supported; bodies use transactional 512 KiB D1 chunks. Applications remain responsible for interpreting successful response bodies, including provider-specific error envelopes returned with HTTP 200.
+Only HTTP 2xx responses are stored. Streaming event responses are unsupported. Request bodies are limited to 1 MiB and response bodies to 8 MiB. Binary responses are supported; bodies use transactional 512 KiB D1 chunks.
+
+### Server-owned response validation
+
+A service in `GATEWAY_SERVICES` may declare a generic `cacheValidation` policy:
+
+```json
+{
+  "host": "api.example.com",
+  "authMode": "enforce",
+  "cacheValidation": {
+    "format": "json",
+    "rejectJsonFields": ["ErrorMessage", "error", "Error"]
+  }
+}
+```
+
+For **new upstream responses only**, `format: "json"` requires valid UTF-8 JSON. A listed top-level field with a value other than `null` or `false` makes the response uncacheable, even with HTTP 200. Empty objects and arrays remain valid successes. Rejected responses return `cache_unavailable` without a cache receipt, save no new snapshot, and release their fill lease immediately. A failed refresh leaves the old snapshot expired. Live requests without a TTL are unchanged. HEAD and HTTP 204/205 have no response body to validate.
+
+For non-JSON responses, `format: "base64"` requires base64 text or a base64 data URL; `decodedPrefix` can require base64-encoded magic bytes at the start of the decoded data. JSON error fields are checked before this format check. For example, `decodedPrefix: "iVBORw0KGgo="` requires a PNG signature. The production screenshot service uses this policy; the JSON services declare their error fields in configuration. Unconfigured services retain the HTTP-status-only policy. Clients still interpret successful payloads for their application.
+
+Policies are server configuration, never request headers. They are not included in the cache key. Fresh snapshots return unchanged without revalidation, even if a policy changes. Caller-supplied gateway validation headers are ignored and removed before request fingerprinting and forwarding. Invalid server policy configuration fails before upstream dispatch. The gateway contains no provider-specific response parsing code.
+
+### Previously cached errors
+
+This change preserves existing keys and fresh snapshots; it does not automatically flush or revalidate them. On a fresh installation, migration `0004_gateway_cache.sql` starts with an empty cache. If an earlier cache version was already deployed, deploy validation first, then inspect existing compact JSON errors using the configured rejection fields:
+
+```sh
+npx wrangler d1 execute DB --remote --env production --file scripts/inspect-cache-errors.sql
+```
+
+This is a read-only query for complete single-chunk responses. Review its returned keys and bodies before deleting individual error entries. Larger responses require reconstructing all chunks for separate inspection; never classify a partial body as a complete error. For each reviewed error, replace the key, integer timestamps, and body-hex placeholders below with values from the same inspected row. The atomic deletion requires an inactive fill and matches both timestamps and the complete response bytes (foreign-key cascade removes its chunks):
+
+```sql
+DELETE FROM gateway_cache
+WHERE cache_key = 'REVIEWED_ERROR_KEY'
+  AND fetched_at = REVIEWED_FETCHED_AT
+  AND expires_at = REVIEWED_EXPIRES_AT
+  AND fill_expires_at <= unixepoch()
+  AND EXISTS (
+    SELECT 1
+    FROM gateway_cache_chunks AS chunk
+    WHERE chunk.cache_key = gateway_cache.cache_key
+      AND chunk.part = 0
+      AND length(chunk.body) = gateway_cache.body_size
+      AND chunk.body = X'REVIEWED_RESPONSE_BODY_HEX'
+  );
+```
+
+Matching the body also protects refreshes completed within the same timestamp second. If a request replaces the inspected response or starts a fill before deletion, nothing is deleted; inspect again rather than removing these guards.
+
+Do not clear valid snapshots or change request identities to force a refill. No cleanup or remote deployment is performed by the test suite.
 
 ## Required-cache clients and release order
 
-Clients that must not dispatch a live request through an older gateway can check `GET /_gateway/cache` first. It returns HTTP 204 with `x-gateway-cache-version: 1` and does no upstream work. The normal proxy request still determines caching solely through `x-gateway-cache-ttl`.
+Clients that must not dispatch a live request through an older gateway can check `GET /_gateway/cache` first. It returns HTTP 204 with `x-gateway-cache-version: 2` and does no upstream work. Version 2 supports server-owned response validation; clients requiring it must reject version 1 before lookup dispatch. The normal proxy request still determines caching solely through `x-gateway-cache-ttl`.
 
 Apply the migration and deploy the Worker before releasing a client that requires caching:
 
