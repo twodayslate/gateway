@@ -1,6 +1,7 @@
 CREATE TABLE gateway_cache (
   cache_key TEXT PRIMARY KEY,
-  next_attempt_at INTEGER NOT NULL,
+  fill_token TEXT,
+  fill_expires_at INTEGER NOT NULL DEFAULT 0,
   fetched_at INTEGER,
   expires_at INTEGER,
   status INTEGER,

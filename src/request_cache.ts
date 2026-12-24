@@ -4,7 +4,7 @@ export const MAX_CACHE_TTL = 30 * 24 * 60 * 60;
 const CHUNK_SIZE = 512 * 1024;
 const MAX_BODY_SIZE = 8 * 1024 * 1024;
 const MAX_REQUEST_SIZE = 1024 * 1024;
-// A short requested TTL must not allow another fill while the first is running.
+// Only an in-progress lookup holds this lease; failures never inherit the data TTL.
 const FILL_LEASE_SECONDS = 120;
 type Snapshot = { fetched_at: number; expires_at: number; status: number; response_headers: string; body_size: number };
 
@@ -98,6 +98,41 @@ async function storedResponse(db: D1Database, key: string, now: number): Promise
   return new Response([204, 205].includes(snapshot.status) ? null : body, { status: snapshot.status, headers });
 }
 
+async function fillCache(db: D1Database, key: string, token: string, request: Request, ttl: number): Promise<void> {
+  try {
+    const response = await (fetch as typeof self.fetch)(request);
+    if (!response.ok || response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() === "text/event-stream") {
+      await response.body?.cancel();
+      throw new Error("Response is not cacheable");
+    }
+    const body = await readBody(response.body, MAX_BODY_SIZE);
+    const headers = new Headers(response.headers);
+    for (const header of [...transportHeaders, "set-cookie"]) headers.delete(header);
+    for (const [header] of headers) if (header.startsWith("x-gateway-")) headers.delete(header);
+    const fetched = Math.floor(Date.now() / 1000);
+    // Every write is fenced by the lease token. An interrupted owner's late
+    // completion must not overwrite a replacement fill or release its lease.
+    const ownsFill = "EXISTS (SELECT 1 FROM gateway_cache WHERE cache_key = ? AND fill_token = ?)";
+    const statements = [
+      db.prepare("UPDATE gateway_cache SET fetched_at = ?, expires_at = ?, status = ?, response_headers = ?, body_size = ? WHERE cache_key = ? AND fill_token = ?")
+        .bind(fetched, fetched + ttl, response.status, JSON.stringify(Array.from(headers)), body.length, key, token),
+      db.prepare(`DELETE FROM gateway_cache_chunks WHERE cache_key = ? AND ${ownsFill}`).bind(key, key, token),
+    ];
+    for (let offset = 0, part = 0; offset < body.length; offset += CHUNK_SIZE, part++) {
+      statements.push(db.prepare(`INSERT INTO gateway_cache_chunks (cache_key, part, body) SELECT ?, ?, ? WHERE ${ownsFill}`)
+        .bind(key, part, body.slice(offset, offset + CHUNK_SIZE), key, token));
+    }
+    await db.batch(statements);
+  } finally {
+    // Remove empty placeholders and release this owner's lease on both success
+    // and failure. If storage is unavailable, the short lease still expires.
+    await db.batch([
+      db.prepare("DELETE FROM gateway_cache WHERE cache_key = ? AND fill_token = ? AND fetched_at IS NULL").bind(key, token),
+      db.prepare("UPDATE gateway_cache SET fill_token = NULL, fill_expires_at = 0 WHERE cache_key = ? AND fill_token = ?").bind(key, token),
+    ]);
+  }
+}
+
 /** Opt-in response caching for an otherwise ordinary, authorized proxy request. */
 export async function cachedResponse(context: AppContext, upstream: Request, ttl: number): Promise<Response> {
   let identity: Awaited<ReturnType<typeof cacheIdentity>>;
@@ -113,32 +148,20 @@ export async function cachedResponse(context: AppContext, upstream: Request, ttl
   try {
     const hit = await storedResponse(db, key, now);
     if (hit) return hit;
-    // One global refill attempt per request identity and TTL window, including
-    // failed/interrupted fills. Cache outages must never fall through to live work.
-    const claim = await db.prepare(`INSERT INTO gateway_cache (cache_key, next_attempt_at) VALUES (?, ?)
-      ON CONFLICT(cache_key) DO UPDATE SET next_attempt_at = excluded.next_attempt_at
-      WHERE gateway_cache.next_attempt_at <= ?`).bind(key, now + Math.max(ttl, FILL_LEASE_SECONDS), now).run();
+    const claimedAt = Math.floor(Date.now() / 1000);
+    const token = crypto.randomUUID();
+    // A short lease prevents duplicate concurrent lookups. Recheck freshness in
+    // the claim because another caller may have filled the cache since our read.
+    const claim = await db.prepare(`INSERT INTO gateway_cache (cache_key, fill_token, fill_expires_at) VALUES (?, ?, ?)
+      ON CONFLICT(cache_key) DO UPDATE SET fill_token = excluded.fill_token, fill_expires_at = excluded.fill_expires_at
+      WHERE gateway_cache.fill_expires_at <= ? AND (gateway_cache.expires_at IS NULL OR gateway_cache.expires_at <= ?)`)
+      .bind(key, token, claimedAt + FILL_LEASE_SECONDS, claimedAt, claimedAt).run();
     if (claim.meta.changes) {
-      const response = await (fetch as typeof self.fetch)(request);
-      if (!response.ok || response.headers.get("Content-Type")?.split(";")[0].trim() === "text/event-stream") {
-        await response.body?.cancel();
-        throw new Error("Response is not cacheable");
-      }
-      const body = await readBody(response.body, MAX_BODY_SIZE);
-      const headers = new Headers(response.headers);
-      for (const header of [...transportHeaders, "set-cookie"]) headers.delete(header);
-      for (const [header] of headers) if (header.startsWith("x-gateway-")) headers.delete(header);
-      const fetched = Math.floor(Date.now() / 1000);
-      const statements = [
-        db.prepare("UPDATE gateway_cache SET fetched_at = ?, expires_at = ?, status = ?, response_headers = ?, body_size = ?, next_attempt_at = ? WHERE cache_key = ?")
-          .bind(fetched, fetched + ttl, response.status, JSON.stringify(Array.from(headers)), body.length, fetched + ttl, key),
-        db.prepare("DELETE FROM gateway_cache_chunks WHERE cache_key = ?").bind(key),
-      ];
-      for (let offset = 0, part = 0; offset < body.length; offset += CHUNK_SIZE, part++) {
-        statements.push(db.prepare("INSERT INTO gateway_cache_chunks (cache_key, part, body) VALUES (?, ?, ?)")
-          .bind(key, part, body.slice(offset, offset + CHUNK_SIZE)));
-      }
-      await db.batch(statements);
+      const fill = fillCache(db, key, token, request, ttl);
+      // Give a disconnected caller's fill the platform's background grace
+      // period. If it is interrupted, its lease expires in at most two minutes.
+      context.executionCtx.waitUntil(fill.catch(() => {}));
+      await fill;
     }
     // Even a first fill returns the committed snapshot, with the same receipt as a hit.
     const committed = await storedResponse(db, key, Math.floor(Date.now() / 1000));
@@ -147,5 +170,5 @@ export async function cachedResponse(context: AppContext, upstream: Request, ttl
     // Upstream URLs/headers may contain credentials; log only the error class.
     console.warn("Gateway cache unavailable", error instanceof Error ? error.name : "unknown");
   }
-  return context.json({ error: "The cached response is unavailable. Please try again later.", code: "cache_unavailable" }, 503, { "Cache-Control": "no-store", "Retry-After": "60" });
+  return context.json({ error: "The cached response is unavailable. Please try again later.", code: "cache_unavailable" }, 503, { "Cache-Control": "no-store", "Retry-After": "1" });
 }

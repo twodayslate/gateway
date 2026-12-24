@@ -22,7 +22,7 @@ The cache identity includes the app and service scope, upstream URL, method, bod
 
 Hop-by-hop headers and edge ingress metadata such as client IP and request tracing IDs are removed from both the cached upstream request and its fingerprint. Application headers, including User-Agent, Accept, Accept-Language, Authorization, and Cookie, remain part of the identity. Clients seeking shared snapshots should send stable application headers and deterministic request parameters. Requests with a different meaning must have different application inputs.
 
-D1 stores one shared snapshot per request identity across installations and Worker regions. A single atomic claim permits at most one upstream attempt per identity/TTL window. A cache miss or expired snapshot can perform that bounded refill; the caller receives only the committed snapshot. Concurrent requests may receive HTTP 503 while the first fill is running and can retry to read the completed snapshot.
+D1 stores one shared snapshot per request identity across installations and Worker regions. A short atomic lease permits one active upstream lookup for that identity. A cache miss or expired snapshot starts a lookup; the caller receives only the committed snapshot. Concurrent requests may receive HTTP 503 while the first fill is running and can retry to read the completed snapshot.
 
 Each returned snapshot has these headers:
 
@@ -37,7 +37,9 @@ Responses use `Cache-Control: no-store` so downstream caches do not extend the g
 
 ## Failures and limits
 
-Failed or interrupted fills consume the requested TTL window's attempt budget, preventing repeated upstream work in response to repeated cache requests. Fill claims have a minimum 120-second lease so a short TTL cannot start another fill during the 90-second upstream timeout. Successful fills expire exactly the requested number of seconds after completion. Storage outages fail without falling through to the live proxy. Expired snapshots are not served. An administrator may reset a specific entry's `next_attempt_at` after investigating a failure; this explicitly authorizes another upstream attempt.
+The requested TTL applies only to successfully saved responses. Upstream HTTP errors, failed body reads, and failed cache writes are not stored as cached responses. A completed or failed fill releases its lease immediately, so the next request can retry without an administrator reset. Storage outages fail without falling through to an additional live request. Expired snapshots are not served.
+
+The in-progress lease lasts 120 seconds, independently of the requested TTL, with a 90-second upstream timeout. A fill is registered with `waitUntil` so it can finish during Cloudflare's background grace period after its caller disconnects. If the invocation is interrupted or storage prevents lease release, a later request can recover once this short lease expires. Each owner has a unique token; a late completion cannot overwrite a replacement fill or release its lease. Successful fills expire exactly the requested number of seconds after completion.
 
 Only HTTP 2xx responses are stored. Streaming event responses are unsupported. Request bodies are limited to 1 MiB and response bodies to 8 MiB. Binary responses are supported; bodies use transactional 512 KiB D1 chunks. Applications remain responsible for interpreting successful response bodies, including provider-specific error envelopes returned with HTTP 200.
 
@@ -52,4 +54,4 @@ npx wrangler d1 migrations apply DB --remote --env production
 npx wrangler deploy --env production
 ```
 
-Caching uses the existing D1 binding and service credentials. Scheduled maintenance removes expired snapshots and their chunks only after their refill-attempt windows have elapsed; analytics retention does not control cache freshness. Validation: `npm run typecheck`, `npm test -- --runInBand`, and `npm run test:worker`. Worker tests use fixture services and isolated D1 databases without live provider calls.
+Caching uses the existing D1 binding and service credentials. Scheduled maintenance removes expired snapshots and their chunks when no active fill owns them; analytics retention does not control cache freshness. Validation: `npm run typecheck`, `npm test -- --runInBand`, and `npm run test:worker`. Worker tests use fixture services and isolated D1 databases without live provider calls.

@@ -45,7 +45,7 @@ export function registerCacheTests(withWorker, developerKey) {
         assert.equal(requests, 1, "Later installations must reuse the first caller's lookup");
       }
       assert.equal(requests, 1);
-      await db.prepare("UPDATE gateway_cache SET expires_at = 0, next_attempt_at = 0").run();
+      await db.prepare("UPDATE gateway_cache SET expires_at = 0").run();
       assert.deepEqual(await (await send(mf)).json(), { version: 2 });
       assert.equal(requests, 2);
       const stored = await db.prepare("SELECT cache_key FROM gateway_cache").first();
@@ -153,19 +153,86 @@ export function registerCacheTests(withWorker, developerKey) {
     });
   });
 
-  test("failed fills consume the requested TTL window without repeated upstream work", async () => {
+  test("upstream failures are not cached and the next request can retry", async () => {
     let requests = 0;
     await fixture(async (mf, db) => {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const response = await send(mf);
-        assert.equal(response.status, 503);
-        assert.equal(response.headers.get("x-gateway-cache-status"), null);
-      }
+      const response = await send(mf);
+      assert.equal(response.status, 503);
+      assert.equal(response.headers.get("x-gateway-cache-status"), null);
       assert.equal(requests, 1);
       assert.equal((await db.prepare("SELECT COUNT(*) AS count FROM gateway_cache_chunks").first()).count, 0);
-      await db.prepare("UPDATE gateway_cache SET next_attempt_at = 0").run();
-      assert.equal((await send(mf)).status, 200);
+      assert.equal((await db.prepare("SELECT COUNT(*) AS count FROM gateway_cache").first()).count, 0);
+      for (let repeat = 0; repeat < 2; repeat++) {
+        const retried = await send(mf);
+        assert.equal(retried.status, 200);
+        assert.deepEqual(await retried.json(), { result: true });
+      }
+      assert.equal(requests, 2, "The retry should save a successful result for later callers");
     }, async () => ++requests === 1 ? new Response("offline", { status: 503 }) : Response.json({ result: true }));
+  });
+
+  test("a failed cache write releases the fill so another request can save a successful lookup", async () => {
+    let requests = 0;
+    await fixture(async (mf, db) => {
+      await db.prepare("CREATE TRIGGER fail_cache_write BEFORE INSERT ON gateway_cache_chunks BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END").run();
+      assert.equal((await send(mf)).status, 503);
+      assert.equal(requests, 1);
+      assert.equal((await db.prepare("SELECT COUNT(*) AS count FROM gateway_cache_chunks").first()).count, 0);
+      assert.equal((await db.prepare("SELECT COUNT(*) AS count FROM gateway_cache").first()).count, 0);
+      await db.prepare("DROP TRIGGER fail_cache_write").run();
+      for (let repeat = 0; repeat < 2; repeat++) assert.deepEqual(await (await send(mf)).json(), { version: 2 });
+      assert.equal(requests, 2);
+    }, async () => Response.json({ version: ++requests }));
+  });
+
+  test("a failed refresh neither serves expired data nor extends its lifetime", async () => {
+    let requests = 0;
+    await fixture(async (mf, db) => {
+      assert.deepEqual(await (await send(mf)).json(), { version: 1 });
+      await db.prepare("UPDATE gateway_cache SET expires_at = 0").run();
+      const failure = await send(mf);
+      assert.equal(failure.status, 503);
+      assert.equal(failure.headers.get("x-gateway-cache-status"), null);
+      const expired = await db.prepare("SELECT expires_at, fill_token, fill_expires_at FROM gateway_cache").first();
+      assert.deepEqual(expired, { expires_at: 0, fill_token: null, fill_expires_at: 0 });
+      for (let repeat = 0; repeat < 2; repeat++) assert.deepEqual(await (await send(mf)).json(), { version: 3 });
+      assert.equal(requests, 3);
+    }, async () => ++requests === 2 ? new Response("offline", { status: 502 }) : Response.json({ version: requests }));
+  });
+
+  test("late success or failure from an expired fill cannot overwrite or unlock its replacement", async () => {
+    for (const failed of [false, true]) {
+      let requests = 0;
+      const starts = [], releases = [];
+      const started = [0, 1].map((index) => new Promise((resolve) => { starts[index] = resolve; }));
+      const results = [0, 1].map((index) => new Promise((resolve) => { releases[index] = resolve; }));
+      await fixture(async (mf, db) => {
+        const first = send(mf);
+        await started[0];
+        const original = await db.prepare("SELECT fill_expires_at FROM gateway_cache").first();
+        assert.ok(original.fill_expires_at <= Math.floor(Date.now() / 1000) + 120,
+          "An interrupted fill must not block retries for the seven-day cache TTL");
+        await db.prepare("UPDATE gateway_cache SET fill_expires_at = 0").run();
+        const replacement = send(mf);
+        await started[1];
+        const owner = await db.prepare("SELECT fill_token FROM gateway_cache").first();
+        try {
+          releases[0]();
+          assert.equal((await first).status, 503);
+          assert.deepEqual(await db.prepare("SELECT fill_token FROM gateway_cache").first(), owner);
+          assert.equal((await send(mf)).status, 503);
+          assert.equal(requests, 2, "An old owner cannot let another lookup bypass its replacement's lock");
+        } finally { releases[0](); releases[1](); }
+        assert.deepEqual(await (await replacement).json(), { version: 2 });
+        assert.deepEqual(await (await send(mf)).json(), { version: 2 });
+        assert.equal(requests, 2);
+      }, async () => {
+        const index = requests++;
+        starts[index]();
+        await results[index];
+        return index === 0 && failed ? new Response("offline", { status: 503 }) : Response.json({ version: index + 1 });
+      });
+    }
   });
 
   test("cache storage failure cannot fall back to the live proxy", async () => {
