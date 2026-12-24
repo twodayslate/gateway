@@ -95,6 +95,9 @@ async function storedResponse(db: D1Database, key: string, now: number): Promise
   headers.set("x-gateway-cache-key", key);
   headers.set("x-gateway-cache-fetched-at", String(snapshot.fetched_at));
   headers.set("x-gateway-cache-expires-at", String(snapshot.expires_at));
+  // The query's timestamp can expire during D1 I/O or response reconstruction.
+  // Treat that snapshot as a miss so the caller can refresh it normally.
+  if (snapshot.expires_at <= Math.floor(Date.now() / 1000)) return;
   return new Response([204, 205].includes(snapshot.status) ? null : body, { status: snapshot.status, headers });
 }
 

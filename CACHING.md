@@ -22,7 +22,7 @@ The cache identity includes the app and service scope, upstream URL, method, bod
 
 Hop-by-hop headers and edge ingress metadata such as client IP and request tracing IDs are removed from both the cached upstream request and its fingerprint. Application headers, including User-Agent, Accept, Accept-Language, Authorization, and Cookie, remain part of the identity. Clients seeking shared snapshots should send stable application headers and deterministic request parameters. Requests with a different meaning must have different application inputs.
 
-D1 stores one shared snapshot per request identity across installations and Worker regions. A short atomic lease permits one active upstream lookup for that identity. A cache miss or expired snapshot starts a lookup; the caller receives only the committed snapshot. Concurrent requests may receive HTTP 503 while the first fill is running and can retry to read the completed snapshot.
+D1 stores one shared snapshot per request identity across installations and Worker regions. A short atomic lease permits one active upstream lookup for that identity. A cache miss or expired snapshot starts a lookup; the caller receives only the committed snapshot. Freshness is checked again after the database read and response reconstruction, so a snapshot that expires during that work triggers a refresh. Concurrent requests may receive HTTP 503 while the first fill is running and can retry to read the completed snapshot.
 
 Each returned snapshot has these headers:
 

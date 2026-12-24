@@ -7,10 +7,10 @@ import { build } from "esbuild";
 const helper = await build({
   stdin: { contents: 'export { cachedResponse } from "./src/request_cache";', resolveDir: process.cwd() },
   bundle: true, platform: "node", format: "esm", write: false,
-  define: { fetch: "cacheTestFetch" },
-  banner: { js: "let cacheTestFetch; export const setUpstream = value => { cacheTestFetch = value; };" },
+  define: { fetch: "cacheTestFetch", "Date.now": "cacheTestNow" },
+  banner: { js: "let cacheTestFetch; let cacheTestNow = Date.now; export const setUpstream = value => { cacheTestFetch = value; }; export const setClock = value => { cacheTestNow = value; };" },
 });
-const { cachedResponse, setUpstream } = await import(`data:text/javascript;base64,${Buffer.from(helper.outputFiles[0].text).toString("base64")}`);
+const { cachedResponse, setUpstream, setClock } = await import(`data:text/javascript;base64,${Buffer.from(helper.outputFiles[0].text).toString("base64")}`);
 
 function deferred() {
   let resolve;
@@ -19,6 +19,49 @@ function deferred() {
 }
 
 export function registerCacheLifecycleTests(fixture, developerKey, ttl) {
+  test("a snapshot expiring during a database read is refreshed at the expiry boundary", async () => {
+    for (const elapsed of [999, 1000, 1001]) {
+      let now = Math.floor(Date.now() / 1000) * 1000;
+      let requests = 0;
+      const background = [];
+      setClock(() => now);
+      setUpstream(async () => Response.json({ version: ++requests }));
+      try {
+        await fixture(async (_mf, db) => {
+          const context = {
+            env: { DB: db },
+            get: () => ({ appId: "one", serviceId: "lookup" }),
+            executionCtx: { waitUntil(promise) { background.push(promise); } },
+            json: (value, status, headers) => Response.json(value, { status, headers }),
+          };
+          const request = () => new Request("https://api.example.com/lookup?key=upstream-token");
+          assert.deepEqual(await (await cachedResponse(context, request(), ttl)).json(), { version: 1 });
+          now += ttl * 1000 - 1000;
+          let delayed = false;
+          context.env.DB = {
+            prepare: db.prepare.bind(db),
+            async batch(statements) {
+              const result = await db.batch(statements);
+              // Advance only this handler's clock while the snapshot read is in
+              // flight, without sleeping or changing the process-wide clock.
+              if (!delayed) { delayed = true; now += elapsed; }
+              return result;
+            },
+          };
+          const response = await cachedResponse(context, request(), ttl);
+          const version = elapsed < 1000 ? 1 : 2;
+          assert.equal(response.status, 200);
+          assert.equal(response.headers.get("x-gateway-cache-status"), "HIT");
+          assert.deepEqual(await response.json(), { version }, `Database read crosses expiry by ${elapsed - 1000}ms`);
+          assert.ok(Number(response.headers.get("x-gateway-cache-expires-at")) * 1000 > now);
+          assert.deepEqual(await (await cachedResponse(context, request(), ttl)).json(), { version });
+          assert.equal(requests, version, "Reuse fresh data and perform exactly one refresh when it expires");
+          await Promise.all(background);
+        });
+      } finally { setClock(Date.now); }
+    }
+  });
+
   test("a disconnected caller's background task covers response reading and the cache commit", { timeout: 5000 }, async () => {
     await fixture(async (_mf, db) => {
       const started = deferred(), headers = deferred(), bodyStarted = deferred();
