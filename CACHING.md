@@ -2,6 +2,8 @@
 
 Add `x-gateway-cache-ttl` to a normal proxy request to opt into server-side response caching. The value is the cache lifetime in seconds; `604800` requests seven days. Supported values are integers from 1 through 2592000 (30 days). Omitting the header keeps the ordinary live proxy behavior. Invalid values and unsupported methods fail before upstream dispatch.
 
+When no fresh entry exists, the first request runs the upstream lookup, saves the successful result, and returns that result to its caller. Later callers read the saved response until its TTL expires, when a new lookup refreshes it. A cache hit never needs another upstream lookup.
+
 For example, retain the usual gateway authentication and service headers, URL, and request body, and add:
 
 ```http

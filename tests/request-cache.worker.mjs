@@ -22,14 +22,15 @@ export function registerCacheTests(withWorker, developerKey) {
     },
   });
 
-  test("normal proxy requests opt into a shared cache using the TTL header", async () => {
+  test("a cache miss runs the lookup and saves the result for later callers", async () => {
     let requests = 0;
     await fixture(async (mf, db) => {
       const capability = await mf.dispatchFetch("https://gateway.example/_gateway/cache");
       assert.equal(capability.status, 204);
       assert.equal(capability.headers.get("x-gateway-cache-version"), "1");
+      assert.equal((await db.prepare("SELECT COUNT(*) AS count FROM gateway_cache").first()).count, 0);
       for (let index = 0; index < 3; index++) {
-        const response = await send(mf);
+        const response = await send(mf, { headers: { "x-gateway-identifier-for-vendor": `installation-${index}` } });
         assert.equal(response.status, 200, await response.clone().text());
         assert.equal(response.headers.get("x-gateway-cache-status"), "HIT");
         assert.equal(Number(response.headers.get("x-gateway-cache-expires-at")) - Number(response.headers.get("x-gateway-cache-fetched-at")), TTL);
@@ -37,6 +38,11 @@ export function registerCacheTests(withWorker, developerKey) {
         assert.equal(response.headers.get("set-cookie"), null);
         assert.equal(response.headers.get("x-provider-result"), "preserved");
         assert.deepEqual(await response.json(), { version: 1 });
+        const snapshot = await db.prepare("SELECT fetched_at, expires_at, body_size FROM gateway_cache").first();
+        assert.ok(snapshot.fetched_at, "The first caller must receive the lookup after its cache entry is saved");
+        assert.equal(snapshot.expires_at - snapshot.fetched_at, TTL);
+        assert.ok(snapshot.body_size > 0);
+        assert.equal(requests, 1, "Later installations must reuse the first caller's lookup");
       }
       assert.equal(requests, 1);
       await db.prepare("UPDATE gateway_cache SET expires_at = 0, next_attempt_at = 0").run();
