@@ -1,6 +1,6 @@
 # Request caching
 
-Add `x-gateway-cache-ttl` to a normal proxy request to opt into server-side response caching. The value is the cache lifetime in seconds; `604800` requests seven days. Supported values are integers from 1 through 2592000 (30 days). Omitting the header keeps the ordinary live proxy behavior. Invalid values and unsupported methods fail before upstream dispatch.
+Add `x-gateway-cache-ttl` to a normal proxy request to opt into server-side response caching. The value is the cache lifetime in seconds; `7776000` requests 90 days. Supported values are integers from 1 through 7776000 (90 days). Omitting the header keeps the ordinary live proxy behavior. Invalid values and unsupported methods fail before upstream dispatch.
 
 When no fresh entry exists, the first request runs the upstream lookup, saves the successful result, and returns that result to its caller. Later callers read the saved response until its TTL expires, when a new lookup refreshes it. A cache hit never needs another upstream lookup.
 
@@ -11,7 +11,7 @@ GET /v1/lookup?domain=example.com HTTP/1.1
 x-gateway-service-host: api.example.com
 x-gateway-service-auth-type: QUERY
 x-gateway-service-auth-key: apiKey
-x-gateway-cache-ttl: 604800
+x-gateway-cache-ttl: 7776000
 ```
 
 Caching supports GET, HEAD, and POST. Opt into POST caching only for operations whose responses may safely be reused. Normal gateway app verification and service authorization still run on every request, including cache hits. The gateway does not have application allowlists, pricing rules, provider-specific request builders, or provider-specific response parsers.

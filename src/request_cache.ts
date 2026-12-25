@@ -1,7 +1,7 @@
 import { AppContext } from "./bindings";
 import { CacheValidation, validateCacheBody } from "./cache_validation";
 
-export const MAX_CACHE_TTL = 30 * 24 * 60 * 60;
+export const MAX_CACHE_TTL = 90 * 24 * 60 * 60;
 const CHUNK_SIZE = 512 * 1024;
 const MAX_BODY_SIZE = 8 * 1024 * 1024;
 const MAX_REQUEST_SIZE = 1024 * 1024;
