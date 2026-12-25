@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { registerCacheLifecycleTests } from "./cache-fill-lifecycle.worker.mjs";
 
-const TTL = 7 * 24 * 60 * 60;
+const TTL = 90 * 24 * 60 * 60;
 
 export function registerCacheTests(withWorker, developerKey) {
   const services = { lookup: { host: "api.example.com", authMode: "enforce" }, other: { host: "other.example.com", authMode: "enforce" } };
@@ -70,7 +70,7 @@ export function registerCacheTests(withWorker, developerKey) {
         assert.equal(response.headers.get("x-gateway-cache-status"), null);
         assert.deepEqual(await response.json(), { version: index });
       }
-      for (const ttl of ["0", "-1", "1.5", "7 days", "2592001", "999999999999999999999", "60, 60", ""]) assert.equal((await send(mf, { ttl })).status, 400, ttl);
+      for (const ttl of ["0", "-1", "1.5", "7 days", "7776001", "999999999999999999999", "60, 60", ""]) assert.equal((await send(mf, { ttl })).status, 400, ttl);
       assert.equal((await send(mf, { method: "PUT", body: "update" })).status, 400);
       assert.equal((await send(mf, { method: "POST", body: "x".repeat(1_048_577) })).status, 400);
       assert.equal(requests, 2);
