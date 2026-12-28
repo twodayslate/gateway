@@ -170,7 +170,7 @@ test("production NetUtils hosts use the shared WhoisXML secret and still require
   const aliases = JSON.parse(values.GATEWAY_KEY_ALIASES);
   const configuredServices = JSON.parse(values.GATEWAY_SERVICES);
   const configuredApps = JSON.parse(values.GATEWAY_APPS);
-  assert.equal(Object.keys(aliases).length, 16);
+  assert.equal(Object.values(aliases).filter((target) => target === "WWW_WHOISXMLAPI_COM_API_KEY").length, 16);
   assert.deepEqual(configuredApps.netutils.services, configuredApps["netutils-development"].services);
   await withWorker({
     ...values, WWW_WHOISXMLAPI_COM_API_KEY: "shared-whoisxml-fixture",
@@ -179,7 +179,7 @@ test("production NetUtils hosts use the shared WhoisXML secret and still require
   }, async (mf) => {
     for (const [id, service] of Object.entries(configuredServices)) {
       const key = `${service.host.replace(/[^a-zA-Z0-9]/g, "_")}_API_KEY`.toUpperCase();
-      if (!Object.hasOwn(aliases, key)) continue;
+      if (aliases[key] !== "WWW_WHOISXMLAPI_COM_API_KEY") continue;
       assert.equal(aliases[key], "WWW_WHOISXMLAPI_COM_API_KEY");
       assert.equal(service.authMode, "enforce");
       assert.ok(configuredApps.netutils.services.includes(id));

@@ -2,7 +2,9 @@
 
 NetUtils and Smart AI Actions can call [Treg](https://treg.to/llms.txt) through
 `https://gateway-service.app/call/<tool-id>`. The gateway uses the gorak team's
-encrypted `TREG_TO_API_KEY` Worker secret. Keep this token on the server.
+encrypted `TREG_TOKEN` Worker secret. Keep this token on the server.
+The protected `TREG_TO_API_KEY` alias resolves to this dedicated binding. Older
+deployments without the alias cannot access the token through generic routing.
 
 The production `treg` service covers the entire `treg.to` host with authentication
 enforced. Only `/call/<tool-id>` and nested tool paths are forwarded. Account
@@ -83,7 +85,7 @@ npx --no-install wrangler whoami
 npx --no-install wrangler deploy --env production --secrets-file <private-json-file>
 ```
 
-The private JSON file has the shape `{"TREG_TO_API_KEY":"<team-token>"}`. Keep it
+The private JSON file has the shape `{"TREG_TOKEN":"<team-token>"}`. Keep it
 outside version control and remove it after deployment. Future ordinary
 deployments retain the encrypted Worker secret. For local development, use
 `.dev.vars` and configure the same enforced service and allowed app permissions.

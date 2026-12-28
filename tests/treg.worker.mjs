@@ -25,9 +25,10 @@ export function registerTregTests(withWorker, developerKey, requestPayload) {
     ]));
     assert.deepEqual(Object.entries(JSON.parse(values.GATEWAY_APPS)).filter(([, app]) => app.services.includes("treg")).map(([id]) => id).sort(),
       ["netutils", "netutils-development", "smart-ai-actions", "smart-ai-actions-development"]);
+    assert.equal(JSON.parse(values.GATEWAY_KEY_ALIASES).TREG_TO_API_KEY, "TREG_TOKEN");
     assert.deepEqual(JSON.parse(values.GATEWAY_SERVICES).treg, { host: "treg.to", authMode: "enforce" });
     await withWorker({
-      ...values, TREG_TO_API_KEY: token,
+      ...values, TREG_TOKEN: token,
       APP_ATTEST_APPS: JSON.stringify(Object.fromEntries(Object.entries(appleIds).map(([id, appleId]) => [id, {
         appleAppIds: [appleId], audiences: ["gateway"],
       }]))),
