@@ -9,7 +9,6 @@ import cron from "./crons/cron";
 import authenticate from "./middleware/authenticate";
 import { authRoutes } from "./auth/routes";
 import { CacheRequestError, cachedResponse, cacheTTL } from "./request_cache";
-import treg, { TREG_HOST, tregHeaders } from "./middleware/treg";
 
 export const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
@@ -20,7 +19,6 @@ app.get("/_gateway/cache", () => new Response(null, {
   status: 204, headers: { "x-gateway-cache-version": "2", "Cache-Control": "no-store" },
 }));
 app.use("*", authenticate());
-app.use("*", treg());
 app.use("*", validate());
 
 app.all("*", async (context: AppContext) => {
@@ -45,14 +43,12 @@ app.all("*", async (context: AppContext) => {
   // remove all x-gateway-* headers from the request
   const headers = new HeaderUtils(clone.headers).removeGatewayHeaders().get();
   const tokenValue = xGatewayAuthorizationPrefix ? `${xGatewayAuthorizationPrefix} ${token}` : token;
-  const isTreg = url.host === TREG_HOST;
 
-  if (isTreg) {
-    url.protocol = "https:";
-    tregHeaders(headers, token, context.get("authentication").appId!);
-  } else if (!xGatewayServiceAuthKey) {
+  if (!xGatewayServiceAuthKey) {
     return context.json(<TError>{ error: "x-gateway-service-auth-key is required!" });
-  } else switch (xGatewayServiceAuthType) {
+  }
+
+  switch (xGatewayServiceAuthType) {
     case ServiceAuthType.HEADER:
       headers.append(xGatewayServiceAuthKey, tokenValue);
       break;
@@ -79,7 +75,7 @@ app.all("*", async (context: AppContext) => {
   });
 
   // If the response is not a stream forward it as it is.
-  if (isTreg || response.headers.get("Content-Type") !== "text/event-stream") {
+  if (response.headers.get("Content-Type") !== "text/event-stream") {
     return response;
   }
   // If the response is a stream, forward it as a stream.

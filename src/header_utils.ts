@@ -9,7 +9,7 @@ class HeaderUtils {
    */
   removeSensitiveHeaders() {
     const sensitiveHeaders = [
-      "Authorization", "X-Treg-Token", "x-gateway-service-token", "x-gateway-developer-key",
+      "Authorization", "x-gateway-service-token", "x-gateway-developer-key",
       "x-gateway-app-attest-assertion", "x-gateway-app-attest-challenge", "x-gateway-app-attest-key-id",
     ];
 

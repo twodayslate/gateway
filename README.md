@@ -7,9 +7,6 @@
 
 ## Configuration
 
-[Treg setup and App Attest requirements](TREG.md) cover the gorak team's tool
-catalog integration for NetUtils and Smart AI Actions.
-
 Client authentication uses the private [shared App Attest Worker](https://github.com/twodayslate/app-attest)
 through a service binding. It supports multiple apps, app-scoped developer keys, and
 per-service App Attest enforcement. It defaults to observation for backwards
@@ -34,6 +31,19 @@ See [request caching](CACHING.md) for cache identity, response headers, limits, 
 Set `GATEWAY_KEY_ALIASES` to a JSON object mapping a host's normal API key binding name to an existing secret binding. For example, `{"REVERSE_DNS_WHOISXMLAPI_COM_API_KEY":"WWW_WHOISXMLAPI_COM_API_KEY"}` lets Reverse DNS use the existing WhoisXML key. Caller-supplied tokens and host-specific secrets take precedence. Aliases and their host-specific overrides require an authenticated, authorized service route; registered hosted credentials stay on their canonical service routes. The production configuration includes aliases and enforced App Attest service registrations for NetUtils's 16 additional WhoisXML tools. See [authentication and shared upstream keys](AUTHENTICATION.md#shared-upstream-keys).
 
 ### Example
+
+Treg uses the existing proxy at `https://gateway-service.app/call/<tool-id>`:
+
+| Header | Value |
+| ------ | ----- |
+| `x-gateway-service-host` | `treg.to` |
+| `x-gateway-service-auth-type` | `HEADER` |
+| `x-gateway-service-auth-key` | `X-Treg-Token` |
+
+Omit the auth prefix and service token. `GATEWAY_KEY_ALIASES` resolves
+`TREG_TO_API_KEY` to the encrypted `TREG_TOKEN` secret. The configured `/call`
+route requires App Attest or an app-scoped developer key for `netutils`,
+`netutils-development`, `smart-ai-actions`, or `smart-ai-actions-development`.
 
 * If you want to use [Bearer/token authentication](https://swagger.io/docs/specification/authentication/bearer-authentication/) then you will need to set the following headers appropriately:
 

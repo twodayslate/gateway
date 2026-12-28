@@ -103,11 +103,6 @@ requires a valid App Attest assertion or developer key for that route. Global
 service override. Any matching enforced rule takes precedence; the most
 specific matching route determines the app's required service permission.
 
-The [Treg integration](TREG.md) accepts App Attest assertions and valid app-scoped
-developer keys. Its gorak team credential is available only to authenticated
-tool-call routes used by NetUtils and Smart AI Actions, including their
-development identities.
-
 Service selection uses the actual `x-gateway-service-host` and request path,
 with segment boundaries. `x-gateway-service-id` is signed metadata, not an
 access-control decision. Unknown routes cannot authenticate in enforce mode.
