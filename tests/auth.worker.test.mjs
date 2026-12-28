@@ -9,6 +9,7 @@ import { Miniflare, Log, LogLevel, convertV4MiniflareOptions } from "miniflare";
 import { encode } from "cbor2";
 import { registerCacheTests } from "./request-cache.worker.mjs";
 import { registerCacheValidationTests } from "./cache-validation.worker.mjs";
+import { registerTregTests } from "./treg.worker.mjs";
 
 const helper = await build({
   stdin: { contents: 'export { requestPayload } from "./src/auth/payload";', resolveDir: process.cwd() },
@@ -70,6 +71,7 @@ async function withWorker(bindings, run, bindService = true, fixtureTime, outbou
 
 registerCacheTests(withWorker, developerKey);
 registerCacheValidationTests(withWorker, developerKey);
+registerTregTests(withWorker, developerKey, requestPayload);
 
 const configured = (extra = {}) => ({
   GATEWAY_APPS: JSON.stringify(Object.fromEntries(Object.entries(apps).map(([id, app]) => [id, { services: app.services }]))),

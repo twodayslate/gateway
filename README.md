@@ -7,6 +7,9 @@
 
 ## Configuration
 
+[Treg setup and App Attest requirements](TREG.md) cover the gorak team's tool
+catalog integration for NetUtils and Smart AI Actions.
+
 Client authentication uses the private [shared App Attest Worker](https://github.com/twodayslate/app-attest)
 through a service binding. It supports multiple apps, app-scoped developer keys, and
 per-service App Attest enforcement. It defaults to observation for backwards
