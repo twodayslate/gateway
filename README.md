@@ -32,6 +32,19 @@ Set `GATEWAY_KEY_ALIASES` to a JSON object mapping a host's normal API key bindi
 
 ### Example
 
+Treg uses the existing proxy at `https://gateway-service.app/call/<tool-id>`:
+
+| Header | Value |
+| ------ | ----- |
+| `x-gateway-service-host` | `treg.to` |
+| `x-gateway-service-auth-type` | `HEADER` |
+| `x-gateway-service-auth-key` | `X-Treg-Token` |
+
+Omit the auth prefix and service token. `GATEWAY_KEY_ALIASES` resolves
+`TREG_TO_API_KEY` to the encrypted `TREG_TOKEN` secret. The configured `/call`
+route requires App Attest or an app-scoped developer key for `netutils`,
+`netutils-development`, `smart-ai-actions`, or `smart-ai-actions-development`.
+
 * If you want to use [Bearer/token authentication](https://swagger.io/docs/specification/authentication/bearer-authentication/) then you will need to set the following headers appropriately:
 
 | Header | Value |

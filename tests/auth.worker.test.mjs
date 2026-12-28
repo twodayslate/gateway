@@ -168,7 +168,7 @@ test("production NetUtils hosts use the shared WhoisXML secret and still require
   const aliases = JSON.parse(values.GATEWAY_KEY_ALIASES);
   const configuredServices = JSON.parse(values.GATEWAY_SERVICES);
   const configuredApps = JSON.parse(values.GATEWAY_APPS);
-  assert.equal(Object.keys(aliases).length, 16);
+  assert.equal(Object.values(aliases).filter((target) => target === "WWW_WHOISXMLAPI_COM_API_KEY").length, 16);
   assert.deepEqual(configuredApps.netutils.services, configuredApps["netutils-development"].services);
   await withWorker({
     ...values, WWW_WHOISXMLAPI_COM_API_KEY: "shared-whoisxml-fixture",
@@ -177,7 +177,7 @@ test("production NetUtils hosts use the shared WhoisXML secret and still require
   }, async (mf) => {
     for (const [id, service] of Object.entries(configuredServices)) {
       const key = `${service.host.replace(/[^a-zA-Z0-9]/g, "_")}_API_KEY`.toUpperCase();
-      if (!Object.hasOwn(aliases, key)) continue;
+      if (aliases[key] !== "WWW_WHOISXMLAPI_COM_API_KEY") continue;
       assert.equal(aliases[key], "WWW_WHOISXMLAPI_COM_API_KEY");
       assert.equal(service.authMode, "enforce");
       assert.ok(configuredApps.netutils.services.includes(id));
@@ -199,6 +199,47 @@ test("production NetUtils hosts use the shared WhoisXML secret and still require
       assert.equal(new URL(upstream.url).searchParams.get("apiKey"), "shared-whoisxml-fixture");
       assert.equal(upstream.body, post ? body : "");
       assert.ok(!Object.keys(upstream.headers).some((header) => header.startsWith("x-gateway-")));
+    }
+  });
+});
+
+test("production Treg configuration authenticates allowed apps and scopes the hosted token to tool calls", async () => {
+  const config = await readFile("wrangler.toml", "utf8");
+  const values = Object.fromEntries(["GATEWAY_APPS", "GATEWAY_SERVICES", "GATEWAY_KEY_ALIASES"].map((name) => [
+    name, config.match(new RegExp(`^${name} = '(.*)'$`, "m"))[1],
+  ]));
+  const appIds = Object.entries(JSON.parse(values.GATEWAY_APPS)).filter(([, app]) => app.services.includes("treg")).map(([id]) => id);
+  assert.deepEqual(appIds, ["netutils", "netutils-development", "smart-ai-actions", "smart-ai-actions-development"]);
+  await withWorker({
+    ...values, TREG_TOKEN: "treg-fixture-token",
+    APP_ATTEST_APPS: JSON.stringify(Object.fromEntries(appIds.map((id) => [id, {
+      appleAppIds: ["TEAM123456.com.example.treg"], audiences: ["gateway"],
+    }]))),
+    APP_ATTEST_DEVELOPER_KEYS: JSON.stringify(Object.fromEntries(appIds.map((id) => [id, [developerKey]]))),
+  }, async (mf) => {
+    const body = '{"q":"Cloudflare Workers"}';
+    const call = (path = "/call/treg.web.search", credentials = {}) => mf.dispatchFetch(`https://gateway.example${path}`, {
+      method: "POST", body, headers: {
+        "Content-Type": "application/json", "x-gateway-service-host": "treg.to",
+        "x-gateway-service-auth-type": "HEADER", "x-gateway-service-auth-key": "X-Treg-Token", ...credentials,
+      },
+    });
+    assert.equal((await call()).status, 401);
+    assert.equal((await call(undefined, { "x-gateway-service-id": "whoisxml", "x-gateway-service-token": "personal-token" })).status, 401);
+    assert.equal((await call(undefined, { "x-gateway-app-id": "netutils", "x-gateway-developer-key": "invalid" })).status, 401);
+    assert.equal((await call(undefined, { "x-gateway-app-id": "chain_of_custody", "x-gateway-developer-key": developerKey })).status, 401);
+    for (const appId of appIds) {
+      const credentials = { "x-gateway-app-id": appId, "x-gateway-developer-key": developerKey };
+      const response = await call(undefined, credentials);
+      assert.equal(response.status, 200, await response.clone().text());
+      const upstream = await response.json();
+      assert.equal(upstream.url, "https://treg.to/call/treg.web.search");
+      assert.equal(upstream.headers["x-treg-token"], "treg-fixture-token");
+      assert.equal(upstream.headers["x-gateway-developer-key"], undefined);
+      assert.equal(upstream.body, body);
+      for (const path of ["/orgs/gorak/settings", "/calls", "/callback"]) {
+        assert.equal((await call(path, credentials)).status, 401, path);
+      }
     }
   });
 });

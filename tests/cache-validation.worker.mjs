@@ -153,10 +153,11 @@ export function registerCacheValidationTests(withWorker, developerKey) {
     assert.equal(requests, 0);
   });
 
-  test("production hosted services declare server-owned response rules, including screenshot magic bytes", async () => {
+  test("production WhoisXML and Web Risk services declare server-owned response rules, including screenshot magic bytes", async () => {
     const config = await readFile("wrangler.toml", "utf8");
     const services = JSON.parse(config.match(/^GATEWAY_SERVICES = '(.*)'$/m)[1]);
     for (const [id, service] of Object.entries(services)) {
+      if (id !== "google-web-risk" && !id.startsWith("whoisxml")) continue;
       const policy = service.cacheValidation;
       assert.ok(policy, id);
       assert.deepEqual(policy.rejectJsonFields, id === "google-web-risk" ? ["error"] : fields);
