@@ -3,15 +3,14 @@ import { AppContext } from "../bindings";
 
 export const TREG_HOST = "treg.to";
 
-/** The team credential grants account access, so expose only attested tool calls. */
+/** The team credential grants account access, so expose only authenticated tool calls. */
 export default function treg(): MiddlewareHandler {
   return async (context: AppContext, next) => {
     if (context.get("credentialPolicy")?.host !== TREG_HOST) return next();
     const authentication = context.get("authentication");
-    if (authentication.result !== "app_attest") {
+    if (authentication.result !== "app_attest" && authentication.result !== "developer_key") {
       authentication.mode = "enforce";
-      authentication.result = "app_attest_required";
-      return context.json({ error: "Treg requires App Attest", code: authentication.result }, 401);
+      return context.json({ error: "Gateway authentication required", code: authentication.result }, 401);
     }
     const path = decodeURIComponent(new URL(context.req.raw.url).pathname);
     if (!path.startsWith("/call/") || path.length === "/call/".length) {

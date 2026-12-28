@@ -32,7 +32,7 @@ export function registerTregTests(withWorker, developerKey, requestPayload) {
       APP_ATTEST_APPS: JSON.stringify(Object.fromEntries(Object.entries(appleIds).map(([id, appleId]) => [id, {
         appleAppIds: [appleId], audiences: ["gateway"],
       }]))),
-      APP_ATTEST_DEVELOPER_KEYS: JSON.stringify({ netutils: [developerKey] }), ...extra,
+      APP_ATTEST_DEVELOPER_KEYS: JSON.stringify(Object.fromEntries(Object.keys(appleIds).map((id) => [id, [`${developerKey}-${id}`]]))), ...extra,
     }, run, bindService, undefined, upstream);
   }
   async function signer(mf, db, appId) {
@@ -62,13 +62,15 @@ export function registerTregTests(withWorker, developerKey, requestPayload) {
     };
   }
 
-  test("Treg requires real App Attest even with a personal token, spoofed service ID, or valid developer key", async () => {
+  test("Treg rejects missing or invalid authentication despite personal tokens or spoofed service IDs", async () => {
     let calls = 0;
     await fixture(async (mf) => {
       for (const headers of [
         {}, { "x-gateway-service-id": "whoisxml" },
         { "x-gateway-service-token": "personal-token" },
-        { "x-gateway-app-id": "netutils", "x-gateway-developer-key": developerKey },
+        { "x-gateway-app-id": "netutils", "x-gateway-developer-key": "invalid" },
+        { "x-gateway-app-id": "netutils", "x-gateway-developer-key": `${developerKey}-smart-ai-actions` },
+        { "x-gateway-app-id": "chain_of_custody", "x-gateway-developer-key": `${developerKey}-chain_of_custody` },
         { "x-gateway-service-host": "TREG.TO.:443" },
         { "x-gateway-app-id": "netutils", "x-gateway-app-attest-key-id": "unknown", "x-gateway-app-attest-challenge": "fake", "x-gateway-app-attest-assertion": "AA==" },
       ]) {
@@ -77,6 +79,36 @@ export function registerTregTests(withWorker, developerKey, requestPayload) {
       }
       assert.equal(calls, 0);
     }, true, async () => { calls++; return Response.json({ unexpected: true }); });
+  });
+
+  test("valid app-scoped developer keys authorize Treg while preserving route and credential restrictions", async () => {
+    await fixture(async (mf, db) => {
+      for (const appId of Object.keys(appleIds).filter((id) => id !== "chain_of_custody")) {
+        const headers = { "x-gateway-app-id": appId, "x-gateway-developer-key": `${developerKey}-${appId}` };
+        const request = makeRequest(undefined, headers);
+        const response = await mf.dispatchFetch(request.url, request.clone());
+        assert.equal(response.status, 200, await response.clone().text());
+        const upstream = await response.json();
+        assert.equal(upstream.headers["x-treg-token"], token);
+        assert.equal(upstream.headers["x-treg-org"], "gorak");
+        assert.equal(upstream.headers["x-treg-meta"], `app=${appId}`);
+        assert.equal(upstream.headers["x-gateway-developer-key"], undefined);
+        const account = makeRequest("/orgs/gorak/settings", headers);
+        assert.equal((await mf.dispatchFetch(account.url, account)).status, 403);
+      }
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const rows = await db.prepare("SELECT auth_result, headers FROM requests WHERE status_code = 200 AND auth_service_id = 'treg'").all();
+        if (rows.results.length === 4) {
+          for (const row of rows.results) {
+            assert.equal(row.auth_result, "developer_key");
+            assert.equal(JSON.parse(row.headers)["x-gateway-developer-key"], undefined);
+          }
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.fail("Successful developer-key Treg requests were not logged");
+    });
   });
 
   test("the allowed apps can make signed Treg calls using fixed server credentials and app attribution", async () => {
@@ -136,13 +168,14 @@ export function registerTregTests(withWorker, developerKey, requestPayload) {
 
   test("Treg fails closed when the App Attest service is unavailable", async () => {
     await fixture(async (mf) => {
-      const request = makeRequest(undefined, {
-        "x-gateway-app-id": "netutils", "x-gateway-app-attest-key-id": "fixture",
-        "x-gateway-app-attest-challenge": "fixture", "x-gateway-app-attest-assertion": "AA==",
-      });
-      const response = await mf.dispatchFetch(request.url, request.clone());
-      assert.equal(response.status, 503);
-      assert.equal((await response.json()).code, "verification_unavailable");
+      for (const credentials of [{
+        "x-gateway-app-attest-key-id": "fixture", "x-gateway-app-attest-challenge": "fixture", "x-gateway-app-attest-assertion": "AA==",
+      }, { "x-gateway-developer-key": `${developerKey}-netutils` }]) {
+        const request = makeRequest(undefined, { "x-gateway-app-id": "netutils", ...credentials });
+        const response = await mf.dispatchFetch(request.url, request.clone());
+        assert.equal(response.status, 503);
+        assert.equal((await response.json()).code, "verification_unavailable");
+      }
     }, false);
   });
 
