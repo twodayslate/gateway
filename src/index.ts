@@ -18,6 +18,13 @@ app.route("/_gateway/auth", authRoutes);
 app.get("/_gateway/cache", () => new Response(null, {
   status: 204, headers: { "x-gateway-cache-version": "2", "Cache-Control": "no-store" },
 }));
+app.use("*", async (context, next) => {
+  context.set("upstreamMayHaveRun", false);
+  await next();
+  // Always replace provider/cache headers: only this worker can attest that a
+  // request was rejected before any upstream work could have happened.
+  context.header("X-Gateway-Dispatch", context.get("upstreamMayHaveRun") ? "upstream" : "not-forwarded");
+});
 app.use("*", authenticate());
 app.use("*", validate());
 
@@ -60,6 +67,8 @@ app.all("*", async (context: AppContext) => {
   }
 
   if (ttl !== undefined) {
+    // Cache fills may dispatch upstream; hits are conservatively treated alike.
+    context.set("upstreamMayHaveRun", true);
     return cachedResponse(context, new Request(url, {
       method: clone.method, body: clone.body, headers,
       redirect: context.get("restrictRedirects") ? "manual" : "follow",
@@ -67,6 +76,7 @@ app.all("*", async (context: AppContext) => {
   }
 
   // Requests without the header retain the ordinary live proxy behavior.
+  context.set("upstreamMayHaveRun", true);
   const response = await (fetch as typeof self.fetch)(url, {
     method: clone.method,
     body: clone.body,
@@ -76,7 +86,9 @@ app.all("*", async (context: AppContext) => {
 
   // If the response is not a stream forward it as it is.
   if (response.headers.get("Content-Type") !== "text/event-stream") {
-    return response;
+    // Fetch response headers are immutable. Hono middleware needs an owned copy
+    // to overwrite provider claims without altering the streamed response body.
+    return new Response(response.body, response);
   }
   // If the response is a stream, forward it as a stream.
   return streamResponse(response.body);

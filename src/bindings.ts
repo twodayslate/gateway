@@ -24,6 +24,7 @@ export type Bindings = {
  * They are available in the Hono context throughout the request lifecycle.
  */
 export type Variables = {
+  upstreamMayHaveRun: boolean;
   token: string;
   authentication: Authentication;
   credentialPolicy: CredentialPolicy;

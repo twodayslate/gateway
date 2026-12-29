@@ -247,3 +247,19 @@ so CI does not need a sibling checkout. Tests cover legacy compatibility,
 per-service enforcement, scoped keys, enrollment, signatures, replay/counters,
 audience scoping, outages, and Swift's shared canonical payload fixture. Test
 live enrollment separately in a signed host app on a supported physical device.
+
+
+### Proxy dispatch receipts
+
+Proxy responses include `X-Gateway-Dispatch`. The worker emits `not-forwarded`
+only for a rejection before upstream dispatch, including authentication and
+configuration refusals. Clients may use this receipt to release a reserved charge.
+The worker emits `upstream` once a live fetch is attempted or the cache path is
+entered (even a cache hit), including upstream errors. Missing or unrecognized
+values cannot establish that work was free. Authentication and cache capability
+endpoints are outside this protocol.
+
+The worker always overwrites upstream and cached copies of this header. Clients
+must trust receipts only on responses from their configured HTTPS gateway origin;
+provider error bodies and HTTP status alone are not evidence of no dispatch.
+Deploy this worker before enabling receipt-based credit refunds in clients.
