@@ -492,8 +492,35 @@ test("binding outages allow observation traffic and return 503 for enforced serv
     assert.equal((await send(mf, request("/weather", headers))).status, 200);
     const response = await send(mf, request("/ai/chat", headers));
     assert.equal(response.status, 503);
+    assert.equal(response.headers.get("x-gateway-dispatch"), "not-forwarded");
     assert.equal((await response.json()).code, "verification_unavailable");
     const challenge = await post(mf, "challenge", { appId: "one", keyId: Buffer.alloc(32).toString("base64"), purpose: "attestation" });
     assert.equal(challenge.status, 503);
   }, false);
+});
+
+
+test("dispatch receipts identify pre-upstream refusals and overwrite provider claims", async () => {
+  let calls = 0;
+  await withWorker(configured(), async (mf) => {
+    for (const path of ["/ai/chat", "/ai%252Fchat"]) {
+      const response = await send(mf, request(path, { "x-gateway-dispatch": "upstream" }));
+      assert.ok([400, 401].includes(response.status));
+      assert.equal(response.headers.get("x-gateway-dispatch"), "not-forwarded");
+      assert.equal(calls, 0);
+    }
+    for (const path of ["/ai/chat", "/ai/throws"]) {
+      const response = await send(mf, request(path, { "x-gateway-app-id": "one", "x-gateway-developer-key": developerKey }));
+      assert.equal(response.headers.get("x-gateway-dispatch"), "upstream");
+      await response.text();
+    }
+    assert.equal(calls, 2);
+  }, true, undefined, async (req) => {
+    calls++;
+    assert.equal(req.headers.get("x-gateway-dispatch"), null);
+    if (new URL(req.url).pathname.endsWith("throws")) throw new Error("Upstream connection failed");
+    return new Response("provider result", { status: 503,
+      headers: { "Content-Type": "application/json",
+        "X-Gateway-Dispatch": "not-forwarded" } });
+  });
 });

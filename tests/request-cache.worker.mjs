@@ -40,6 +40,7 @@ export function registerCacheTests(withWorker, developerKey) {
         assert.match(response.headers.get("x-gateway-cache-key"), /^[a-f0-9]{64}$/);
         assert.equal(response.headers.get("set-cookie"), null);
         assert.equal(response.headers.get("x-provider-result"), "preserved");
+        assert.equal(response.headers.get("x-gateway-dispatch"), "upstream");
         assert.deepEqual(await response.json(), { version: 1 });
         const snapshot = await db.prepare("SELECT fetched_at, expires_at, body_size FROM gateway_cache").first();
         assert.ok(snapshot.fetched_at, "The first caller must receive the lookup after its cache entry is saved");
@@ -58,7 +59,7 @@ export function registerCacheTests(withWorker, developerKey) {
       assert.equal(new URL(request.url).searchParams.get("query"), "hello");
       assert.equal(new URL(request.url).searchParams.get("key"), "upstream-token");
       assert.ok(!Array.from(request.headers.keys()).some((name) => name.startsWith("x-gateway-")));
-      return Response.json({ version: ++requests }, { headers: { "set-cookie": "private=never-share", "x-provider-result": "preserved" } });
+      return Response.json({ version: ++requests }, { headers: { "set-cookie": "private=never-share", "x-provider-result": "preserved", "x-gateway-dispatch": "not-forwarded" } });
     });
   });
 
